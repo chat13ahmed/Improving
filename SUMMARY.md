@@ -6,7 +6,7 @@ Installable PWA · phone + desktop · light/dark/auto theme · works offline · 
 
 - **Live URL:** https://improving-rn2y.onrender.com (Render, auto-deploys from GitHub `main`)
 - **GitHub:** https://github.com/chat13ahmed/Improving
-- **Current asset versions:** `style.css?v=221`, `app.js?v=259` (bump BOTH query strings in `index.html` on every change — this is the cache-busting convention)
+- **Current asset versions:** `style.css?v=222`, `app.js?v=260` (bump BOTH query strings in `index.html` on every change — this is the cache-busting convention)
 
 ---
 
@@ -85,6 +85,14 @@ Run locally: `node server.js` → http://localhost:4891 (the local legacy server
 - Mountain hero (`renderMountainHero`) with climber altitude = weekly momentum; XP bar (`renderXPBar`, injected in sidebar — **on phones it renders compact INSIDE the 54px header**, see Mobile rules).
 - **"This week's game plan"** (`weeklyGamePlan`/`renderGamePlanCard`) — chief-of-staff card: top-severity call from each hub's expert engine, ranked, each row deep-links.
 - Weekly score card, pillar quick-log nav, 2-col grid of secondary cards (next workout, checklist mini, streak, focus), "Get set up" onboarding card, why/mission card, achievements.
+
+### Progress page
+- `progressOverview()` (pure) + `renderProgressCard()`: days logged per week and per area, over 4 weeks / 12 weeks / 6 months. Everything is in ONE unit (days). Days before the first entry are never counted as misses; a comparison only appears when a full earlier period exists. Replaced the WebGL terrain, which had no scale and couldn't be read.
+- `columnChart()` is the reusable bar chart (axis, value caps, hover/focus tooltip); pair it with `chartTable()`.
+
+### Visitor counts (owner only)
+- `public/visit.js` (app, about, explainer) → `POST /api/visit` → `visits` table, one row per person per day. A visit = one sitting (30 min idle starts a new one). Shown at the top of Admin via `GET /api/admin/visits`.
+- Privacy: no cookie, no stored IP. Guests get a hash that changes daily, so distinct guests across several days can NOT be counted; signed-in accounts can. Signing in moves that day's guest visits onto the account. Owner and bots excluded. Described in `privacy.html`; kept 13 months.
 
 ### Daily check-in
 - One sheet for the whole day (`showQuickLog`), opened from the dashboard card (`renderCheckInCard`), the + button and every general "log today" prompt (`goCheckIn`). Detailed logging still lives in each hub.

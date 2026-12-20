@@ -164,6 +164,7 @@ async function clearResetFails(userId) { await DB.rateClear('reset:' + userId); 
 const ratePruneTimer = setInterval(() => {
   DB.ratePrune(2 * 3600000).catch(() => {});
   DB.pruneErrors(30 * 86400000).catch(() => {});   // keep a month of errors
+  DB.pruneVisits(new Date(Date.now() - 396 * 86400000).toISOString().slice(0, 10)).catch(() => {});   // and 13 months of visit counts
 }, 30 * 60000);
 if (ratePruneTimer.unref) ratePruneTimer.unref();
 
@@ -346,6 +347,7 @@ app.post('/api/signup', async (req, res) => {
     const id = await DB.createUser({ username, email, phone: phone || null, pw_salt: salt, pw_hash: hash, sec_question: sq, sec_salt: ss, sec_hash: sh });
     const seed = defaultData(); seed.profile = { ...(seed.profile || {}), email, phone, trialEnds: Date.now() + 14 * 86400000, pro: false };
     await DB.saveData(id, seed, 1);
+    claimGuestVisits(req, { id, username });
     issueSession(req, res, { id, username, token_version: 0 }, { hasSecurity: !!sq });
   } catch (e) {
     // Backstop the unique checks against a race (two signups at once)
@@ -364,6 +366,7 @@ app.post('/api/login', async (req, res) => {
     const u = await DB.findUserByName(username);
     if (!u || !verifyPassword(password, u.pw_salt, u.pw_hash)) return res.status(401).json({ error: 'Wrong username or password.' });
     if (!(await DB.getData(u.id))) await DB.saveData(u.id, defaultData(), 1);
+    claimGuestVisits(req, u);
     issueSession(req, res, u, { hasSecurity: !!u.sec_question });
   } catch (e) { logError('route', e, req); res.status(500).json({ error: 'Login failed' }); }
 });
@@ -1320,6 +1323,79 @@ app.post('/api/client-error', requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false }); }   // reporting must never surface an error
 });
+// ── Visits ───────────────────────────────────────────────────────────
+// How many people open Onward, without tracking them: no cookie, no stored IP.
+// A signed-in person is counted by account. Anyone else gets a key hashed from
+// IP + browser + THE DAY with the server secret, so it can't be turned back into
+// an address and can't link one day to the next.
+const VISIT_BOTS = /bot|crawl|spider|slurp|headless|lighthouse|preview|monitor|facebookexternalhit/i;
+const utcDay = (shift) => new Date(Date.now() + (shift || 0) * 86400000).toISOString().slice(0, 10);
+// The visitor's own calendar day, as everywhere else in the app, but never more
+// than a timezone away from ours.
+function visitDay(d) {
+  return (/^\d{4}-\d{2}-\d{2}$/.test(String(d)) && d >= utcDay(-1) && d <= utcDay(1)) ? d : utcDay();
+}
+function guestKey(req, day) {
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
+  return 'g:' + require('crypto').createHmac('sha256', JWT_SECRET)
+    .update([day, ip, req.headers['user-agent'] || ''].join('|')).digest('hex').slice(0, 24);
+}
+// Someone who arrives signed out and then logs in is one person, not two: move
+// today's guest visits onto their account (or drop them if it's the owner).
+function claimGuestVisits(req, user) {
+  [utcDay(-1), utcDay(), utcDay(1)].forEach(day =>
+    DB.claimVisit(day, guestKey(req, day), isOwner(user.username) ? null : user.id).catch(() => {}));
+}
+app.post('/api/visit', async (req, res) => {
+  res.status(204).end();   // counting must never slow down or break a page
+  try {
+    if (VISIT_BOTS.test(req.headers['user-agent'] || 'bot')) return;
+    if (await DB.rateHit('visit:' + req.ip, 3600000) > 600) return;
+    const p = await authedPayload(req);
+    if (p && isOwner(p.username)) return;
+    const day = visitDay(req.body && req.body.day);
+    await DB.recordVisit(day, p ? 'u:' + p.sub : guestKey(req, day), p ? p.sub : null);
+  } catch (e) { logError('route', e, req); }
+});
+// Pure: rows = [{ day, user_id, count }], one per person per day. `first` is the
+// first day ever counted, which may be older than the rows.
+// Averages use whole days only: today is still filling up and would drag them down.
+function summarizeVisits(rows, today, first) {
+  const num = v => Number(v) || 0;
+  const r1 = x => Math.round(x * 10) / 10;
+  const shift = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const list = (rows || []).filter(r => r.day <= today);
+  const since = first && first <= today ? first : (list.map(r => r.day).sort()[0] || null);
+  const day = (d) => {
+    const x = list.filter(r => r.day === d);
+    return { date: d, visitors: x.length, visits: x.reduce((s, r) => s + num(r.count), 0), members: x.filter(r => r.user_id != null).length };
+  };
+  const from30 = shift(today, -29), week = shift(today, -6);
+  // At least a week on screen, so the first days don't render as one giant bar.
+  const start = !since || since > week ? week : since > from30 ? since : from30;
+  const series = [];
+  for (let d = start; d <= today; d = shift(d, 1)) series.push(day(d));
+  const full = since ? series.filter(d => d.date >= since && d.date < today) : [];
+  const visits = full.reduce((s, d) => s + d.visits, 0), people = full.reduce((s, d) => s + d.visitors, 0);
+  const t = day(today);
+  return {
+    since, series, fullDays: full.length,
+    today: { visitors: t.visitors, visits: t.visits, members: t.members, guests: t.visitors - t.members },
+    avgVisits: full.length ? r1(visits / full.length) : null,
+    timesPerPerson: people ? r1(visits / people) : null,
+    members30: new Set(list.filter(r => r.user_id != null && r.day >= from30).map(r => String(r.user_id))).size
+  };
+}
+app.get('/api/admin/visits', requireAuth, async (req, res) => {
+  if (!isOwner(req.username)) return res.status(403).json({ error: 'Not allowed.' });
+  try {
+    const today = visitDay(req.query.today);
+    const from = new Date(Date.parse(today + 'T00:00:00Z') - 29 * 86400000).toISOString().slice(0, 10);
+    const [rows, first] = await Promise.all([DB.visitsSince(from), DB.firstVisitDay()]);
+    res.json(summarizeVisits(rows, today, first));
+  } catch (e) { logError('route', e, req); res.status(500).json({ error: 'Visits failed' }); }
+});
+
 app.get('/api/admin/stats', requireAuth, async (req, res) => {
   if (!isOwner(req.username)) return res.status(403).json({ error: 'Not allowed.' });
   try {
@@ -1576,4 +1652,4 @@ if (require.main === module) {
     .catch(err => { console.error('Startup failed:', err.message); process.exit(1); });
 }
 
-module.exports = { app, defaultData, normalizeAnswer, hashPassword, verifyPassword, signJwt, verifyJwt, buildSystemPrompt, parseFoodEstimate, isOwner, cleanMeal, cleanPost, resetLocked, recordResetFail, clearResetFails, preserveBillingFields, saveRateLimited, getAIConfig, usageFrom };
+module.exports = { app, defaultData, normalizeAnswer, hashPassword, verifyPassword, signJwt, verifyJwt, buildSystemPrompt, parseFoodEstimate, isOwner, cleanMeal, cleanPost, resetLocked, recordResetFail, clearResetFails, preserveBillingFields, saveRateLimited, getAIConfig, usageFrom, summarizeVisits };

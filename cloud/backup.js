@@ -25,7 +25,7 @@ const path = require('path');
 const TABLES = [
   'users', 'user_data', 'push_subscriptions', 'shared_meals', 'community_posts',
   'reading_groups', 'group_members', 'notes', 'note_replies', 'note_likes',
-  'note_confusions', 'notifications'
+  'note_confusions', 'notifications', 'visits'
 ];
 
 async function openEngine() {

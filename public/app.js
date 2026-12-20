@@ -9989,17 +9989,117 @@ function playStatsIntro() {
   setTimeout(reveal, 120);
 }
 
+// ─────────────────────────────────────────────────────────────
+// PROGRESS OVERVIEW — how often you show up, and in what
+// ─────────────────────────────────────────────────────────────
+// Replaced a 3D terrain that looked good and couldn't be read: no scale, ridges
+// hiding each other, no number you could take away. Everything here is counted in
+// ONE unit — days — so every bar can be compared with every other.
+const PROGRESS_RANGES = [4, 12, 26];
+// Days before your first entry are not counted as misses, and a comparison is only
+// offered when the whole earlier period had you using the app. (testable)
+function progressOverview(days, today, weeks, pillars) {
+  const end = today || todayStr();
+  const n = Math.max(1, Math.min(52, weeks || 4));
+  const ids = pillars || PILLAR_IDS.filter(isPillarOn);
+  const used = (days || []).filter(d => d && d.date && d.date <= end &&
+    (ids.some(id => pillarLogged(d, id)) || (Array.isArray(d._logged) && d._logged.length > 0)));
+  const byDate = {};
+  used.forEach(d => { byDate[d.date] = d; });
+  const dates = Object.keys(byDate).sort();
+  if (!dates.length) return null;
+  const first = dates[0];
+  const start = _isoShift(getWeekStart(end), -7 * (n - 1));
+  const from = first > start ? first : start;
+  const between = (a, b) => dates.filter(x => x >= a && x <= b);
+  const buckets = [];
+  for (let i = 0; i < n; i++) {
+    const ws = _isoShift(start, i * 7), we = _isoShift(ws, 6);
+    const a = ws < from ? from : ws, b = we > end ? end : we;
+    buckets.push({ start: ws, end: we, possible: a <= b ? daysBetween(a, b) + 1 : 0,
+      days: a <= b ? between(a, b).length : 0, current: we >= end });
+  }
+  // Shifted by whole weeks, so a half-finished week is compared with the same
+  // half of an earlier one.
+  const pFrom = _isoShift(start, -7 * n), pEnd = _isoShift(end, -7 * n);
+  const comparable = first <= pFrom;
+  const inRange = between(from, end), before = comparable ? between(pFrom, pEnd) : [];
+  const count = (list, id) => list.filter(x => pillarLogged(byDate[x], id)).length;
+  const areas = ids.map(id => ({ id, days: count(inRange, id), change: comparable ? count(inRange, id) - count(before, id) : null }))
+    .sort((a, b) => b.days - a.days);
+  return { weeks: n, from, end, window: daysBetween(from, end) + 1, active: inRange.length,
+    change: comparable ? inRange.length - before.length : null, buckets, areas };
+}
+// One reusable column chart: a single series, a real axis, the value on each cap,
+// and a tooltip on hover or keyboard focus. cols = [{ label, value, tip }].
+function columnChart(cols, o) {
+  const top = Math.max(1, o.max);
+  const dense = cols.length > 14;
+  const step = cols.length <= 7 ? 1 : Math.ceil(cols.length / 6);
+  const body = cols.map((c, i) => {
+    const edge = i < cols.length * 0.25 ? ' cc-left' : i >= cols.length * 0.75 ? ' cc-right' : '';
+    return '<div class="cc-col' + edge + '" tabindex="0" role="img" aria-label="' + escapeAttr(c.tip) + '" data-tip="' + escapeAttr(c.tip) + '">' +
+      (dense || c.value === null ? '' : '<span class="cc-val" style="bottom:calc(' + (c.value / top * 100).toFixed(1) + '% + 6px)">' + c.value + '</span>') +
+      '<i class="cc-bar" style="height:' + (c.value ? Math.max(2, c.value / top * 100).toFixed(1) : 0) + '%"></i>' +
+      '<span class="cc-x">' + ((cols.length - 1 - i) % step === 0 ? escapeHtml(c.label) : '') + '</span></div>';
+  }).join('');
+  return '<div class="cc' + (cols.length > 7 ? ' cc-many' : '') + '" role="group" aria-label="' + escapeAttr(o.label) + '">' +
+    '<div class="cc-axis" aria-hidden="true">' + o.ticks.map(t => '<span style="bottom:' + (t / top * 100) + '%">' + t + '</span>').join('') + '</div>' +
+    '<div class="cc-plot">' + o.ticks.map(t => '<b class="cc-grid" style="bottom:' + (t / top * 100) + '%"></b>').join('') + body + '</div></div>';
+}
+function chartTable(head, rows) {
+  return '<details class="cc-table"><summary>Show as a table</summary><div style="overflow-x:auto"><table class="table"><thead><tr>' +
+    head.map(h => '<th>' + escapeHtml(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(r => '<tr>' + r.map((c, i) => '<td data-label="' + escapeAttr(head[i]) + '">' + escapeHtml(String(c)) + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table></div></details>';
+}
+function setProgressRange(w) { state._progressWeeks = w; renderHistoryPage(); }
+
+function renderProgressCard() {
+  // Open on the range your history can fill, rather than mostly empty weeks.
+  const firstDay = (state.data.days || []).map(d => d.date).filter(Boolean).sort()[0];
+  const weeks = state._progressWeeks || (firstDay && daysBetween(firstDay, todayStr()) > 42 ? 12 : 4);
+  const p = progressOverview(state.data.days, todayStr(), weeks);
+  if (!p) return '';
+  const dayWord = n => n + (n === 1 ? ' day' : ' days');
+  const name = a => pillar(a.id).label;
+  const best = p.areas[0], low = p.areas[p.areas.length - 1];
+  const story = !best || !best.days ? ''
+    : p.areas.length < 2 || best.days === low.days ? ''
+    : name(best) + ' is your steadiest area (' + dayWord(best.days) + '). ' + name(low) +
+      (low.days ? ' has the fewest (' + dayWord(low.days) + ').' : ' has nothing logged in this period.');
+  const delta = c => c === null ? '' : c === 0 ? '<span class="pg-delta">same as before</span>'
+    : '<span class="pg-delta ' + (c > 0 ? 'pg-up' : 'pg-down') + '">' + (c > 0 ? '▲ ' : '▼ ') + dayWord(Math.abs(c)) + (c > 0 ? ' more' : ' fewer') + '</span>';
+
+  const ranges = '<div class="view-toggle-row" role="group" aria-label="Time range">' + PROGRESS_RANGES.map(w =>
+    '<button type="button" class="view-btn' + (w === weeks ? ' view-active' : '') + '" aria-pressed="' + (w === weeks) + '" onclick="setProgressRange(' + w + ')">' +
+    (w === 26 ? '6 months' : w + ' weeks') + '</button>').join('') + '</div>';
+  const cols = p.buckets.map(b => ({
+    label: b.current ? (weeks > 4 ? 'Now' : 'This week') : fmtDateShort(b.start),
+    value: b.possible ? b.days : null,
+    tip: (b.current ? 'This week so far' : 'Week of ' + fmtDateShort(b.start)) + ': ' +
+      (b.possible ? b.days + ' of ' + dayWord(b.possible) : 'before you started')
+  }));
+  const rows = p.areas.map(a =>
+    '<div class="pg-row"><span class="pg-name">' + escapeHtml(name(a)) + '</span>' +
+    '<span class="pg-track" aria-hidden="true"><i style="width:' + (a.days / p.window * 100).toFixed(1) + '%"></i></span>' +
+    '<span class="pg-num"><b>' + a.days + '</b> of ' + dayWord(p.window) + '</span>' + delta(a.change) + '</div>').join('');
+
+  return ranges + '<div class="card pg-card">' +
+    '<p class="pg-lead">You logged <b>' + p.active + ' of ' + dayWord(p.window) + '</b> ' + delta(p.change) + '</p>' +
+    (story ? '<p class="pg-story">' + escapeHtml(story) + '</p>' : '') +
+    '<h3 class="pg-h">Days logged each week</h3>' +
+    columnChart(cols, { max: 7, ticks: [0, 7], label: 'Days logged each week, out of 7' }) +
+    chartTable(['Week', 'Days logged', 'Out of'], p.buckets.filter(b => b.possible).map(b => [fmtDateShort(b.start) + ' – ' + fmtDateShort(b.end), b.days, b.possible])) +
+    '</div>' +
+    '<div class="card pg-card"><h3 class="pg-h pg-h-first">Days logged in each area</h3>' +
+    '<p class="pg-note">Since ' + fmtDateShort(p.from) + (p.change === null ? '' : ', compared with the ' + p.weeks + ' weeks before') + '</p>' + rows + '</div>';
+}
+
 function renderHistoryPage() {
   const { days } = state.data;
   const sorted = [...days].sort((a, b) => new Date(b.date) - new Date(a.date));
 
-  const gymTotal  = days.filter(d => d.gym?.done).length;
-  const foodAvg   = (() => { const r = days.filter(d => d.food?.rating > 0); return r.length ? (r.reduce((s, d) => s + d.food.rating, 0) / r.length) : 0; })();
-  const netTotal  = days.reduce((s, d) => s + (d.networking?.count || 0), 0);
-  const streak    = getGymStreak();
-
-  // The flat four-number summary that lived here was replaced by the animated
-  // hero tiles, the consistency calendar and the sparklines above.
   const months = [...new Set(days.map(d => d.date.substring(0, 7)))].sort().reverse();
   const monthOpts = '<option value="">All Time</option>' +
     months.map(m => { const d = new Date(m + '-01T00:00:00'); return '<option value="' + m + '">' + d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) + '</option>'; }).join('');
@@ -10007,10 +10107,10 @@ function renderHistoryPage() {
   const view = state._historyView || 'list';
 
   document.getElementById('main').innerHTML =
-    '<div class="page-header"><h2 class="page-title">Your climb</h2>' +
-    '<p class="page-sub">Every day you logged, as terrain</p></div>' +
-    renderTerrainCard() +
-    // Progress keeps only the whole-life view: the terrain, and every entry. Each
+    '<div class="page-header"><h2 class="page-title">Progress</h2>' +
+    '<p class="page-sub">How often you show up, and in which areas</p></div>' +
+    renderProgressCard() +
+    // Progress keeps only the whole-life view: how often you showed up, and every entry. Each
     // area's own numbers — tiles, calendar and trends — live in that area's hub,
     // the same way its logging does.
     '<div class="dash-section">All entries</div>' +
@@ -10027,40 +10127,6 @@ function renderHistoryPage() {
         '</div>' +
         '<div id="history-table-wrap">' + renderHistoryRows(sorted) + '</div>' +
         '</div>');
-  // Boot the GPU view after the markup exists. If WebGL is unavailable or the
-  // user prefers reduced motion, initTerrain returns false and we swap in a
-  // plain message — the flat summary and charts below still carry the data, so
-  // nobody loses information for lacking a GPU.
-  setTimeout(() => {
-    const cv = document.getElementById('terrain-canvas');
-    if (!cv) return;
-    if (!initTerrain(cv)) {
-      const host = document.getElementById('terrain-stage');
-      if (host) host.classList.add('terrain-off');
-    }
-  }, 30);
-  playStatsIntro();
-}
-// The terrain card: dark stage inside the light page, because depth and
-// atmospheric falloff only read against a dark ground.
-function renderTerrainCard() {
-  if (!(state.data.days || []).length) return '';
-  const legend = TERRAIN_PILLARS.slice().reverse().map(p =>
-    '<span class="tr-key"><i style="background:rgb(' +
-      p.rgb.map(v => Math.round(v * 255)).join(',') + ')"></i>' + escapeHtml(p.label) + '</span>').join('');
-  const best = Math.max(0, ...(state.data.days || []).map(d =>
-    TERRAIN_PILLARS.reduce((s, p) => s + terrainHeight(d, p.id), 0) / TERRAIN_PILLARS.length));
-  return '<div class="card terrain-card">' +
-    '<div id="terrain-stage" class="terrain-stage">' +
-      '<canvas id="terrain-canvas" class="terrain-canvas" ' +
-        'aria-label="A three-dimensional landscape of your last 30 days. Each ridge is one area of your life; height is how hard you went that day."></canvas>' +
-      '<div class="tr-cap">LAST 30 DAYS</div>' +
-      '<div class="tr-peak">Best day · ' + Math.round(best * 100) + '%</div>' +
-      '<div class="tr-hint">drag to orbit</div>' +
-      '<p class="tr-fallback">Your numbers are all below — this device can’t show the 3D view.</p>' +
-    '</div>' +
-    '<div class="tr-legend">' + legend + '</div>' +
-    '</div>';
 }
 
 function renderHistoryRows(days) {
@@ -14576,11 +14642,52 @@ function renderAdminConsole(j) {
       '<th style="text-align:right">Joined</th><th style="text-align:right">Last active</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="card-sub">No signups yet — share your link to get your first users.</p>');
 
-  body.innerHTML = kpis + '<div id="adm-feedback"></div>' + growth + eng + adoption + money + usersTable + renderOwnerCard();
+  body.innerHTML = '<div id="adm-visits"></div>' + kpis + '<div id="adm-feedback"></div>' + growth + eng + adoption + money + usersTable + renderOwnerCard();
+  loadAdminVisits();
   loadBroadcastReach();
   loadAdminFeedback();
 }
 // Owner-only: fetch every user's feedback notes and show them, newest first.
+// Visitors: how many people came, and how often. Counted from the day this
+// shipped; the owner's own signed-in visits are left out by the server.
+async function loadAdminVisits() {
+  const el = document.getElementById('adm-visits');
+  if (!el) return;
+  el.innerHTML = admSection('Visitors', 'Loading…', '<div class="di-loading"><div class="spinner"></div></div>');
+  try {
+    const r = await fetch('/api/admin/visits?today=' + todayStr(), { headers: authHeaders() });
+    if (!r.ok) throw new Error('visits ' + r.status);
+    el.innerHTML = renderVisitsPanel(await r.json());
+  } catch {
+    el.innerHTML = admSection('Visitors', '', '<p class="card-sub">Couldn’t load visitor numbers right now. Hit Refresh to try again.</p>');
+  }
+}
+function renderVisitsPanel(v) {
+  if (!v || !v.since) return admSection('Visitors', 'Not counting you',
+    '<p class="card-sub">No visits counted yet. The first person to open Onward shows up here.</p>');
+  const t = v.today || {};
+  const avg = x => x === null || x === undefined ? '—' : x;
+  const basis = v.fullDays ? 'last ' + v.fullDays + (v.fullDays === 1 ? ' full day' : ' full days') : 'ready after the first full day';
+  const peak = Math.max(4, ...v.series.map(d => d.visits));
+  const unit = peak <= 10 ? 2 : Math.pow(10, Math.floor(Math.log10(peak)));
+  const max = Math.ceil(peak / unit) * unit;
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  return admSection('Visitors', 'Not counting you · since ' + fmtDateShort(v.since),
+    '<div class="adm-mini adm-visits-mini">' +
+    admMini('People today', t.visitors || 0, (t.members || 0) + ' signed in, ' + (t.guests || 0) + ' not') +
+    admMini('Visits today', t.visits || 0, 'so far') +
+    admMini('Visits a day on average', avg(v.avgVisits), basis) +
+    admMini('Times a day per person', avg(v.timesPerPerson), v.fullDays ? 'on days they come' : basis) +
+    '</div>' +
+    '<h4 class="pg-h">Visits each day</h4>' +
+    columnChart(v.series.map(d => ({ label: fmtDateShort(d.date), value: d.date < v.since ? null : d.visits,
+      tip: fmtDateShort(d.date) + ': ' + (d.date < v.since ? 'not counting yet' :
+        plural(d.visits, 'visit') + ' from ' + (d.visitors === 1 ? '1 person' : d.visitors + ' people')) })),
+      { max, ticks: [0, max / 2, max], label: 'Visits each day' }) +
+    chartTable(['Day', 'Visits', 'People'], v.series.filter(d => d.date >= v.since).reverse().map(d => [fmtDateShort(d.date), d.visits, d.visitors])) +
+    '<p class="adm-note">Coming back after 30 minutes counts as a new visit. ' +
+    plural(v.members30 || 0, 'account') + ' opened Onward in the last 30 days. Someone using two devices without signing in counts twice.</p>');
+}
 async function loadAdminFeedback() {
   const el = document.getElementById('adm-feedback');
   if (!el) return;
@@ -14782,184 +14889,6 @@ function bg3dEnabled() {
   try { return localStorage.getItem('be_bg3d') !== 'off'; } catch { return true; } // default ON
 }
 
-// ── 3D terrain: your logged days as a mountain range ─────────────────
-// The Progress page's centrepiece. X = time, Z = your five pillars, Y = how
-// hard you went that day. Consistent effort forms a ridge; gaps form valleys —
-// so for an app about climbing, the data IS the mountain.
-//
-// Written against raw WebGL rather than Three.js on purpose: the CSP is
-// `script-src 'self'`, so a CDN is impossible and Three.js would have to be
-// vendored into the repo (~600KB). A purpose-built height-field renderer is
-// about 2% of that and needs no third-party file. Same outcome, 1/50th the cost.
-const TERRAIN_PILLARS = [
-  { id: 'reading',    label: 'Reading',   rgb: [0.13, 0.83, 0.93] },
-  { id: 'networking', label: 'Network',   rgb: [0.38, 0.65, 0.98] },
-  { id: 'money',      label: 'Money',     rgb: [0.65, 0.55, 0.98] },
-  { id: 'food',       label: 'Nutrition', rgb: [0.98, 0.75, 0.14] },
-  { id: 'gym',        label: 'Training',  rgb: [0.20, 0.83, 0.60] }
-];
-// How hard a given day was, per pillar, normalised 0..1. Pure so it's testable
-// without a GPU. (testable)
-function terrainHeight(day, pillar) {
-  if (!day) return 0;
-  switch (pillar) {
-    case 'gym':        return day.gym && day.gym.done ? 1 : 0;
-    case 'food':       return Math.max(0, Math.min(1, ((day.food && day.food.rating) || 0) / 5));
-    case 'money':      return Math.max(0, Math.min(1, (Number(day.income) || 0) > 0 ? 1 : 0));
-    case 'networking': return Math.max(0, Math.min(1, ((day.networking && day.networking.count) || 0) / 3));
-    case 'reading':    return Math.max(0, Math.min(1, ((day.reading && day.reading.pages) || 0) / 30));
-    default:           return 0;
-  }
-}
-// Build a cols x 5 height field from the most recent `cols` days. (testable)
-function terrainGrid(days, cols) {
-  const n = Math.max(2, cols | 0 || 30);
-  const byDate = {};
-  (days || []).forEach(d => { if (d && d.date) byDate[d.date] = d; });
-  const today = todayStr();
-  const grid = [];
-  for (let c = 0; c < n; c++) {
-    const date = _isoShift(today, -(n - 1 - c));
-    const day = byDate[date];
-    grid.push(TERRAIN_PILLARS.map(p => terrainHeight(day, p.id)));
-  }
-  return { cols: n, rows: TERRAIN_PILLARS.length, grid };
-}
-
-// ── Minimal matrix helpers (column-major, as WebGL expects) ──
-function _m4mul(a, b) {
-  const o = new Float32Array(16);
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
-    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-  }
-  return o;
-}
-function _m4perspective(fovy, aspect, near, far) {
-  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
-  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
-}
-function _m4lookAt(eye, ctr, up) {
-  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-  const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const z = norm(sub(eye, ctr)), x = norm(cross(up, z)), y = cross(z, x);
-  return new Float32Array([
-    x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
-    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
-  ]);
-}
-
-// Boot the terrain on a canvas. Returns false when WebGL isn't available or the
-// user asked for reduced motion — the caller then keeps the flat charts.
-function initTerrain(canvas) {
-  if (!canvas || typeof WebGLRenderingContext === 'undefined') return false;
-  try {
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-  } catch (e) {}
-  const gl = canvas.getContext('webgl', { antialias: true, alpha: true });
-  if (!gl) return false;
-
-  const VS = 'attribute vec3 aPos;attribute vec3 aCol;uniform mat4 uMVP;varying vec3 vCol;varying float vFog;' +
-    'void main(){vec4 p=uMVP*vec4(aPos,1.0);gl_Position=p;vCol=aCol;vFog=clamp((aPos.z+1.6)/3.2,0.0,1.0);}';
-  const FS = 'precision mediump float;varying vec3 vCol;varying float vFog;uniform vec3 uFog;' +
-    'void main(){gl_FragColor=vec4(mix(uFog,vCol,vFog),1.0);}';
-  const sh = (type, src) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
-    return s;
-  };
-  let prog;
-  try {
-    prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link');
-  } catch (e) { return false; }
-  gl.useProgram(prog);
-
-  const { cols, rows, grid } = terrainGrid(state.data.days, 30);
-  const pos = [], col = [];
-  const X = (c) => (c / (cols - 1) - 0.5) * 3.4;
-  const Z = (r) => (r / (rows - 1) - 0.5) * 1.9;
-  const Y = (h) => h * 0.62;
-  // Two triangles per cell, coloured by the pillar row and lifted by intensity.
-  for (let r = 0; r < rows - 1; r++) {
-    for (let c = 0; c < cols - 1; c++) {
-      const quad = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r], [c + 1, r + 1], [c, r + 1]];
-      quad.forEach(([qc, qr]) => {
-        const h = grid[qc][qr];
-        pos.push(X(qc), Y(h), Z(qr));
-        const base = TERRAIN_PILLARS[qr].rgb;
-        const lift = 0.35 + h * 0.65;                 // darker in the valleys
-        col.push(base[0] * lift, base[1] * lift, base[2] * lift);
-      });
-    }
-  }
-  const buf = (data, loc, size) => {
-    const b = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-    const l = gl.getAttribLocation(prog, loc);
-    gl.enableVertexAttribArray(l);
-    gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0);
-  };
-  buf(pos, 'aPos', 3);
-  buf(col, 'aCol', 3);
-  const uMVP = gl.getUniformLocation(prog, 'uMVP');
-  const uFog = gl.getUniformLocation(prog, 'uFog');
-  const verts = pos.length / 3;
-
-  gl.enable(gl.DEPTH_TEST);
-  // Orbit state. Drag to turn; it drifts on its own when untouched, so the
-  // depth is legible without the user discovering the interaction first.
-  let yaw = -0.55, pitch = 0.52, dragging = false, lastX = 0, lastY = 0, idle = 0;
-  const onDown = (x, y) => { dragging = true; lastX = x; lastY = y; idle = 0; };
-  const onMove = (x, y) => {
-    if (!dragging) return;
-    yaw += (x - lastX) * 0.008;
-    pitch = Math.max(0.12, Math.min(1.15, pitch + (y - lastY) * 0.005));
-    lastX = x; lastY = y; idle = 0;
-  };
-  canvas.addEventListener('pointerdown', e => { onDown(e.clientX, e.clientY); canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', e => onMove(e.clientX, e.clientY));
-  canvas.addEventListener('pointerup', () => { dragging = false; });
-  canvas.addEventListener('pointercancel', () => { dragging = false; });
-
-  // One frame, drawn on demand. Split out from the loop so init can paint
-  // immediately: requestAnimationFrame is throttled to zero while a page is
-  // hidden, so a loop-only renderer leaves an unsized blank canvas until the
-  // tab is focused. Verified: visibilityState 'hidden' → 0 rAF callbacks.
-  const frame = () => {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    gl.viewport(0, 0, w, h);
-    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (!dragging) { idle++; if (idle > 90) yaw += 0.0016; }
-    const r = 3.5;
-    const eye = [Math.sin(yaw) * r * Math.cos(pitch), Math.sin(pitch) * r, Math.cos(yaw) * r * Math.cos(pitch)];
-    const mvp = _m4mul(_m4perspective(0.85, w / h, 0.1, 20), _m4lookAt(eye, [0, 0.1, 0], [0, 1, 0]));
-    gl.uniformMatrix4fv(uMVP, false, mvp);
-    gl.uniform3fv(uFog, dark ? [0.043, 0.067, 0.125] : [0.086, 0.13, 0.22]);
-    gl.drawArrays(gl.TRIANGLES, 0, verts);
-  };
-  // The canvas is destroyed whenever the page re-renders, so isConnected is also
-  // the teardown signal: no listener bookkeeping, no leaked frame loop.
-  const loop = () => {
-    if (!canvas.isConnected) return;
-    frame();
-    requestAnimationFrame(loop);
-  };
-  frame();                 // paint now, so there's never a blank beat
-  requestAnimationFrame(loop);
-  return true;
-}
 function buildScene3d() {
   if (typeof document === 'undefined' || !document.body) return;   // headless/test guard
   if (!bg3dEnabled()) { document.getElementById('scene3d')?.remove(); return; }

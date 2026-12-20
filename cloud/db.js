@@ -117,6 +117,11 @@ function sqliteImpl() {
         in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, day)
       )`);
+      // One row per person per day. vkey is an account or a day-scoped hash, never an IP.
+      db.exec(`CREATE TABLE IF NOT EXISTS visits (
+        day TEXT NOT NULL, vkey TEXT NOT NULL, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        count INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (day, vkey)
+      )`);
       // ── Collective-knowledge social layer (groups, notes, likes, replies, flags, notifications) ──
       db.exec(`CREATE TABLE IF NOT EXISTS reading_groups (
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
@@ -239,6 +244,20 @@ function sqliteImpl() {
         ORDER BY (SUM(a.in_tokens) + SUM(a.out_tokens)) DESC LIMIT ?`)
         .all(String(sinceDay || ''), Math.min(50, limit || 10));
     },
+    // ── Visits (per person, per day) ──
+    async recordVisit(day, vkey, userId, n) {
+      db.prepare(`INSERT INTO visits(day,vkey,user_id,count) VALUES(?,?,?,?)
+        ON CONFLICT(day,vkey) DO UPDATE SET count = visits.count + excluded.count`)
+        .run(String(day), String(vkey), userId != null ? Number(userId) : null, n || 1);
+    },
+    // Move a guest's visits onto their account; a null userId just drops them.
+    async claimVisit(day, guestKey, userId) {
+      const row = db.prepare('DELETE FROM visits WHERE day=? AND vkey=? RETURNING count').get(String(day), String(guestKey));
+      if (row && userId != null) await this.recordVisit(day, 'u:' + userId, userId, Number(row.count));
+    },
+    async visitsSince(day) { return db.prepare('SELECT day, user_id, count FROM visits WHERE day >= ?').all(String(day)); },
+    async firstVisitDay() { return db.prepare('SELECT MIN(day) AS d FROM visits').get().d || null; },
+    async pruneVisits(beforeDay) { db.prepare('DELETE FROM visits WHERE day < ?').run(String(beforeDay)); },
     async updatePassword(id, salt, hash) { db.prepare('UPDATE users SET pw_salt=?, pw_hash=? WHERE id=?').run(salt, hash, id); },
     async setSecurity(id, q, salt, hash) { db.prepare('UPDATE users SET sec_question=?, sec_salt=?, sec_hash=? WHERE id=?').run(q, salt, hash, id); },
     async getData(userId) { const row = db.prepare('SELECT data, version FROM user_data WHERE user_id=?').get(userId); return row ? { data: ENC.decryptData(JSON.parse(row.data)), version: row.version } : null; },
@@ -453,6 +472,10 @@ function pgImpl() {
                user_id BIGINT NOT NULL, day TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
                in_tokens INTEGER NOT NULL DEFAULT 0, out_tokens INTEGER NOT NULL DEFAULT 0,
                PRIMARY KEY (user_id, day))`);
+      // One row per person per day. vkey is an account or a day-scoped hash, never an IP.
+      await q(`CREATE TABLE IF NOT EXISTS visits (
+               day TEXT NOT NULL, vkey TEXT NOT NULL, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+               count INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (day, vkey))`);
       // ── Collective-knowledge social layer ──
       await q(`CREATE TABLE IF NOT EXISTS reading_groups (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL,
                owner_id BIGINT REFERENCES users(id) ON DELETE CASCADE, invite_code TEXT UNIQUE, created_at TIMESTAMPTZ DEFAULT now())`);
@@ -553,6 +576,20 @@ function pgImpl() {
         [String(sinceDay || ''), Math.min(50, limit || 10)]);
       return r.rows.map(x => ({ username: x.username, user_id: x.user_id, calls: Number(x.calls) || 0, in_tokens: Number(x.in_tokens) || 0, out_tokens: Number(x.out_tokens) || 0 }));
     },
+    // ── Visits (per person, per day) ──
+    async recordVisit(day, vkey, userId, n) {
+      await q(`INSERT INTO visits(day,vkey,user_id,count) VALUES($1,$2,$3,$4)
+        ON CONFLICT (day,vkey) DO UPDATE SET count = visits.count + EXCLUDED.count`,
+        [String(day), String(vkey), userId != null ? Number(userId) : null, n || 1]);
+    },
+    // Move a guest's visits onto their account; a null userId just drops them.
+    async claimVisit(day, guestKey, userId) {
+      const r = await q('DELETE FROM visits WHERE day=$1 AND vkey=$2 RETURNING count', [String(day), String(guestKey)]);
+      if (r.rows[0] && userId != null) await this.recordVisit(day, 'u:' + userId, userId, Number(r.rows[0].count));
+    },
+    async visitsSince(day) { return (await q('SELECT day, user_id, count FROM visits WHERE day >= $1', [String(day)])).rows; },
+    async firstVisitDay() { return (await q('SELECT MIN(day) AS d FROM visits')).rows[0].d || null; },
+    async pruneVisits(beforeDay) { await q('DELETE FROM visits WHERE day < $1', [String(beforeDay)]); },
     async updatePassword(id, salt, hash) { await q('UPDATE users SET pw_salt=$1, pw_hash=$2 WHERE id=$3', [salt, hash, id]); },
     async setSecurity(id, ques, salt, hash) { await q('UPDATE users SET sec_question=$1, sec_salt=$2, sec_hash=$3 WHERE id=$4', [ques, salt, hash, id]); },
     async getData(userId) { const r = await q('SELECT data, version FROM user_data WHERE user_id=$1', [userId]); return r.rowCount ? { data: ENC.decryptData(r.rows[0].data), version: r.rows[0].version } : null; },
@@ -760,6 +797,11 @@ module.exports = {
   recordAIUsage: (u, d, i, o) => impl.recordAIUsage(u, d, i, o),
   aiUsageTotals: (s) => impl.aiUsageTotals(s),
   aiTopUsers: (s, l) => impl.aiTopUsers(s, l),
+  recordVisit: (d, k, u, n) => impl.recordVisit(d, k, u, n),
+  claimVisit: (d, k, u) => impl.claimVisit(d, k, u),
+  visitsSince: (d) => impl.visitsSince(d),
+  firstVisitDay: () => impl.firstVisitDay(),
+  pruneVisits: (d) => impl.pruneVisits(d),
   flagSharedMeal: (i, u) => impl.flagSharedMeal(i, u),
   deleteSharedMeal: (i, u, f) => impl.deleteSharedMeal(i, u, f),
   createPost: (p) => impl.createPost(p),

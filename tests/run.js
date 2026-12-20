@@ -70,7 +70,7 @@ function loadApp(fieldValues) {
     ' defaultPillars, pillar, isPillarOn, enabledPillars, getLevel, computeXP, displayToKg, kgToDisplay, upsertWeight,' +
     ' recentDefaults, getRecentFoods, getWeeklyScore, getWeekStats, lastNoteEntry, renderPrevNoteBanner,' +
     ' reminderDue, isChecked, checklistProgress, ensureChecklistData,' +
-    ' loggingStreak, bestStreak, computeStreak, freezeToUse, freezeAward, streakBreak, growthStage, terrainHeight, terrainGrid, currentStreakBreak, renderStreakRecoveryCard, weekStoryData, weekStorySlides, weekShareStats, weekGoalRows, pendingShareMilestone, getWeekStats, getWeekStart, daysSince,' +
+    ' loggingStreak, bestStreak, computeStreak, freezeToUse, freezeAward, streakBreak, growthStage, progressOverview, columnChart, renderVisitsPanel, currentStreakBreak, renderStreakRecoveryCard, weekStoryData, weekStorySlides, weekShareStats, weekGoalRows, pendingShareMilestone, getWeekStats, getWeekStart, daysSince,' +
     ' getMoneyPeriod, periodKeyFor, setPeriodIncome, periodSpending, getCarryover, getMoneyCircle, buildDemoData, subStatus,' +
     ' workoutTotals, searchExercises, formatClock, topMuscle, normalizeLibMuscle, isTimedExercise, EXERCISE_LIBRARY,' +
     ' ideaScore, ideaRated, ideaScoreLabel, topIdea, IDEA_DIMS, validationStage, ideaTaskProgress, stageProbability, pipelineValue, isGoingCold, daysBetween,' +
@@ -1461,33 +1461,39 @@ ok('knowledge briefing: cards scheduled for later do NOT nag today',
   !A.knowledgeBriefing().some(i => (i.expert || '').toLowerCase().indexOf('spaced') > -1));
 ok('briefings: never empty — always give the user something', A.healthBriefing().length > 0 && A.businessBriefing().length > 0 && A.knowledgeBriefing().length > 0);
 
-// ── 3D terrain height field — the data behind the GPU view ──
-// The renderer needs a GPU, but the data shaping is pure, so it's tested here.
-eq('terrain: a missing day is flat', A.terrainHeight(undefined, 'gym'), 0);
-eq('terrain: a completed workout is a full peak', A.terrainHeight({ gym: { done: true } }, 'gym'), 1);
-eq('terrain: an unlogged workout is a valley', A.terrainHeight({ gym: { done: false } }, 'gym'), 0);
-eq('terrain: food rating scales 0..1 off a 5-point scale', A.terrainHeight({ food: { rating: 4 } }, 'food'), 0.8);
-eq('terrain: reading pages cap at the 30-page ceiling', A.terrainHeight({ reading: { pages: 90 } }, 'reading'), 1);
-eq('terrain: partial reading scales', A.terrainHeight({ reading: { pages: 15 } }, 'reading'), 0.5);
-eq('terrain: networking scales off 3 contacts', A.terrainHeight({ networking: { count: 3 } }, 'networking'), 1);
-ok('terrain: every pillar is clamped to 0..1 even with junk input',
-  ['gym', 'food', 'money', 'networking', 'reading'].every(p => {
-    const v = A.terrainHeight({ food: { rating: 999 }, reading: { pages: -5 }, networking: { count: 99 }, income: -3 }, p);
-    return v >= 0 && v <= 1;
-  }));
-ok('terrain: an unknown pillar is flat, not NaN', A.terrainHeight({ gym: { done: true } }, 'nope') === 0);
-// The grid must always be the right shape — the renderer indexes it directly.
-const _tg = A.terrainGrid([{ date: A.todayStr(), gym: { done: true } }], 30);
-eq('terrain grid: 30 columns requested, 30 returned', _tg.cols, 30);
-eq('terrain grid: one row per pillar', _tg.rows, 5);
-ok('terrain grid: every column has a value for every pillar',
-  _tg.grid.length === 30 && _tg.grid.every(col => col.length === 5 && col.every(v => typeof v === 'number')));
-ok('terrain grid: today lands in the LAST column (time runs left to right)',
-  _tg.grid[29][4] === 1 && _tg.grid[0][4] === 0);
-ok('terrain grid: an empty history is a flat plain, not an error',
-  (() => { const g = A.terrainGrid([], 12); return g.cols === 12 && g.grid.every(c => c.every(v => v === 0)); })());
-ok('terrain grid: a silly column count is clamped to something drawable',
-  A.terrainGrid([], 0).cols >= 2 && A.terrainGrid([], 1).cols >= 2);
+// ── Progress overview — one unit (days), honest denominators ──
+const _pT = '2026-12-16';   // a Wednesday; its week starts Mon Dec 14
+const _pD = (date, x) => Object.assign({ id: date, date }, x);
+const _pGym = { gym: { done: true } }, _pRead = { reading: { pages: 5 } };
+eq('progress: no entries means nothing to draw', A.progressOverview([], _pT, 4, ['gym']), null);
+const _p1 = A.progressOverview([_pD('2026-12-10', _pGym), _pD('2026-12-14', _pGym), _pD('2026-12-15', _pRead), _pD('2026-12-20', _pGym)], _pT, 4, ['gym', 'reading']);
+eq('progress: days before the first entry are not misses', _p1.window, 7);
+eq('progress: counts days logged, ignoring the future', _p1.active, 3);
+eq('progress: one bucket per week, newest last', _p1.buckets.map(b => b.days).join(), '0,0,1,2');
+eq('progress: each week knows how many days it could have had', _p1.buckets.map(b => b.possible).join(), '0,0,4,3');
+eq('progress: areas are ranked by days', _p1.areas.map(a => a.id + a.days).join(), 'gym2,reading1');
+eq('progress: no comparison until there is a full earlier period', _p1.change, null);
+eq('progress: a logged rest day still counts as showing up', A.progressOverview([_pD(_pT, { gym: { done: false }, _logged: ['gym'] })], _pT, 4, ['gym']).active, 1);
+// 1-week range: this Mon–Wed against last Mon–Wed, not against a whole week.
+const _p2 = A.progressOverview(['2026-12-07', '2026-12-08', '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16'].map(d => _pD(d, _pGym)), _pT, 1, ['gym']);
+eq('progress: compares the same weekdays', [_p2.active, _p2.change, _p2.areas[0].change].join(), '3,1,1');
+ok('column chart: escapes labels', !A.columnChart([{ label: '<b>', value: 1, tip: '"><i>' }], { max: 1, ticks: [0, 1], label: 'x' }).includes('"><i>'));
+ok('column chart: a zero draws no bar', A.columnChart([{ label: 'a', value: 0, tip: 't' }], { max: 7, ticks: [0, 7], label: 'x' }).includes('height:0%'));
+
+// ── Visits — what the owner sees ──
+{
+  const sum = require('../cloud/server.js').summarizeVisits;
+  const row = (day, count, user_id) => ({ day, count, user_id: user_id || null });
+  const none = sum([], _pT);
+  eq('visits: nothing yet', [none.since, none.avgVisits, none.series.length].join(), ',,7');
+  const v = sum([row('2026-12-13', 3, 1), row('2026-12-13', 1), row('2026-12-15', 2, 1), row(_pT, 9, 2), row(_pT, 1)], _pT);
+  eq('visits: today splits members and guests', JSON.stringify(v.today), JSON.stringify({ visitors: 2, visits: 10, members: 1, guests: 1 }));
+  eq('visits: the average counts empty days and leaves out today', [v.fullDays, v.avgVisits].join(), '3,2');
+  eq('visits: times per person is visits over people-days', v.timesPerPerson, 2);
+  eq('visits: distinct accounts over 30 days', v.members30, 2);
+  eq('visits: an older first day keeps empty days in the average', sum([row('2026-12-15', 29)], _pT, '2026-01-01').avgVisits, 1);
+  ok('visits panel: a dash, not a made-up average, on day one', A.renderVisitsPanel(sum([row(_pT, 2)], _pT)).includes('ready after the first full day'));
+}
 
 // ── Progress stats — the data behind the animated view ──
 // The rendering is visual and checked in a browser; these pin the arithmetic so a
@@ -2463,6 +2469,27 @@ A.state.data = _iBase();
     const suBody = await suRes.json();
     ok('data cap: signup issues a session token', suRes.status === 200 && !!suBody.token);
     const authHdr = { 'content-type': 'application/json', authorization: 'Bearer ' + suBody.token };
+    // ── Visits over HTTP: one person signing in must not become two ──
+    {
+      const UA = { 'content-type': 'application/json', 'user-agent': 'VisitTest/' + Date.now() };
+      const visit = (h) => fetch(base + '/api/visit', { method: 'POST', headers: Object.assign({}, UA, h), body: '{}' });
+      const VDB = require(path.join(__dirname, '..', 'cloud', 'db.js'));
+      const d0 = new Date().toISOString().slice(0, 10);
+      const total = async () => { await new Promise(r => setTimeout(r, 150)); const x = await VDB.visitsSince(d0); return x.length + '/' + x.reduce((s, r) => s + Number(r.count), 0); };
+      const [p0, v0] = (await total()).split('/').map(Number);
+      const plus = (p, v) => (p0 + p) + '/' + (v0 + v);
+      await visit(); eq('visits: a guest is counted', await total(), plus(1, 1));
+      await fetch(base + '/api/login', { method: 'POST', headers: UA, body: JSON.stringify({ username: suUser, password: 'testpw123' }) });
+      await visit({ authorization: authHdr.authorization });
+      eq('visits: signing in keeps them one person', await total(), plus(1, 2));
+      await visit({ 'user-agent': 'Googlebot/2.1' }); eq('visits: bots are ignored', await total(), plus(1, 2));
+      ok('visits: the numbers are owner-only', (await fetch(base + '/api/admin/visits', { headers: authHdr })).status === 403);
+      process.env.OWNER_USERNAMES = suUser;
+      await visit({ authorization: authHdr.authorization }); eq('visits: the owner is not counted', await total(), plus(1, 2));
+      const vs = await fetch(base + '/api/admin/visits', { headers: authHdr });
+      ok('visits: the owner can read them', vs.status === 200 && (await vs.json()).today.visits >= 2);
+      delete process.env.OWNER_USERNAMES;
+    }
     const saveData = (blob) => fetch(base + '/api/data', { method: 'POST', headers: authHdr, body: JSON.stringify(blob) });
     const okSave = await saveData({ profile: { name: 'Cap' }, days: [1, 2, 3] });
     ok('data cap: a normal-sized blob saves (200)', okSave.status === 200);
