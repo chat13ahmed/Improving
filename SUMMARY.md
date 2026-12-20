@@ -6,7 +6,7 @@ Installable PWA · phone + desktop · light/dark/auto theme · works offline · 
 
 - **Live URL:** https://improving-rn2y.onrender.com (Render, auto-deploys from GitHub `main`)
 - **GitHub:** https://github.com/chat13ahmed/Improving
-- **Current asset versions:** `style.css?v=177`, `app.js?v=203` (bump BOTH query strings in `index.html` on every change — this is the cache-busting convention)
+- **Current asset versions:** `style.css?v=221`, `app.js?v=259` (bump BOTH query strings in `index.html` on every change — this is the cache-busting convention)
 
 ---
 
@@ -86,7 +86,11 @@ Run locally: `node server.js` → http://localhost:4891 (the local legacy server
 - **"This week's game plan"** (`weeklyGamePlan`/`renderGamePlanCard`) — chief-of-staff card: top-severity call from each hub's expert engine, ranked, each row deep-links.
 - Weekly score card, pillar quick-log nav, 2-col grid of secondary cards (next workout, checklist mini, streak, focus), "Get set up" onboarding card, why/mission card, achievements.
 
-### Log Today
+### Daily check-in
+- One sheet for the whole day (`showQuickLog`), opened from the dashboard card (`renderCheckInCard`), the + button and every general "log today" prompt (`goCheckIn`). Detailed logging still lives in each hub.
+- Saves ONLY what changed (`checkInStart` → `checkInPlan` → `applyCheckIn` → `persistStep`). Never rebuild the day record on save: that wiped workout sets, meal logs, quotes and `_logged`.
+
+### Log Today (retired flow; the full form is still the past-day editor)
 - Guided one-question-at-a-time flow (`startGuidedLog`) + full form (`renderLogToday`). First-ever log is shortened. Steps drop off as logged (`day._logged`).
 - Reading step = **pages only** + pointer; notes moved to Knowledge → Reading. `readDayForm()` PRESERVES reading notes when those inputs aren't in the form (do not regress this).
 

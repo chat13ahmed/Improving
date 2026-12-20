@@ -1461,6 +1461,9 @@ function goLogGym()   { state._healthTab = 'training';  navigate('health'); }
 function goLogRead()  { navigate('knowledge'); }
 function goLogMoney() { navigate('finances'); }
 function goLogNet()   { navigate('contacts'); }
+// "Log today" with no particular pillar in mind opens the whole-day check-in.
+function goCheckIn()  { showQuickLog(); }
+const GO_LOG = { gym: 'goLogGym()', food: 'goLogFood()', reading: 'goLogRead()', networking: 'goLogNet()', money: 'goLogMoney()' };
 
 function navigate(page) {
   if (page === 'admin' && !state.isOwner) page = 'dashboard';   // owner-only console (the server also enforces this)
@@ -3664,7 +3667,7 @@ function setupProgress(d, ctx) {
   const fin = d.finance || {};
   const steps = [
     { id: 'log', icon: '✍️', label: 'Log your first day', hint: '30 seconds — this starts everything',
-      done: (d.days || []).length > 0, action: "goLogFood()" },
+      done: (d.days || []).length > 0, action: "goCheckIn()" },
     { id: 'goals', icon: '🎯', label: 'Set your weekly goals', hint: 'so the app knows what winning means',
       done: !!(prof.weeklyReadGoal > 0 || prof.weeklyIncomeGoal > 0 || prof.savingsGoal > 0 || prof.weeklyNetworkGoal > 3),
       action: 'renderGoalSettings()' },
@@ -3726,12 +3729,11 @@ function renderReminderBanner() {
   if (todayLogged) return '';
   const streak = getGymStreak();
   const urgent = streak >= 3 && isPillarOn('gym');
-  const msg = urgent
-    ? '' + streak + '-day ' + escapeHtml(pillar('gym').label) + ' streak at risk — log today to keep it alive!'
-    : 'You haven\'t logged today yet.';
-  return '<div class="reminder-banner' + (urgent ? ' reminder-urgent' : '') + '">' +
+  if (!urgent) return '';   // the check-in card above already says today is open
+  const msg = streak + '-day ' + escapeHtml(pillar('gym').label) + ' streak at risk — log today to keep it alive!';
+  return '<div class="reminder-banner reminder-urgent">' +
     '<span>' + msg + '</span>' +
-    '<button class="btn btn-primary" onclick="goLogFood()" style="padding:6px 18px;font-size:13px;flex-shrink:0">Log Now →</button>' +
+    '<button class="btn btn-primary" onclick="goCheckIn()" style="padding:6px 18px;font-size:13px;flex-shrink:0">Log Now →</button>' +
     '</div>';
 }
 
@@ -3989,7 +3991,8 @@ function dismissRecovery(goLog) {
   state.data.profile = state.data.profile || {};
   state.data.profile._recoveryDismissed = todayStr();
   saveData();
-  if (goLog) goLogFood(); else renderDashboard();
+  if (state.page === 'dashboard') renderDashboard();
+  if (goLog) showQuickLog();
 }
 
 // ── One-tap shareable week card (the growth loop) ──
@@ -4656,7 +4659,7 @@ async function updateGoalProgress() {
 // Pure: pick the one next action from a snapshot of signals (testable)
 function pickNextStep(s) {
   if (s.goalReached) return { tone: 'good', title: 'You reached your goal!', sub: 'Huge. Set your next one to keep climbing.', ctaLabel: 'Set a new goal', ctaAction: 'openGoalForm()' };
-  if (!s.loggedToday) return { title: 'Log today', sub: 'Takes 30 seconds — keep your streak alive and your data honest.', ctaLabel: 'Log today', ctaAction: "goLogFood()" };
+  if (!s.loggedToday) return { title: 'Log today', sub: 'Takes 30 seconds — keep your streak alive and your data honest.', ctaLabel: 'Log today', ctaAction: "goCheckIn()" };
   if (s.nutOn && s.anyFood && s.proteinLeft != null && s.proteinLeft >= 30) return { title: "You're " + s.proteinLeft + 'g short on protein', sub: (s.emptyMeal ? 'Make ' + s.emptyMeal.toLowerCase() + ' protein-heavy' : 'Add a protein-heavy bite') + ' — chicken, eggs, Greek yogurt, or a shake.', ctaLabel: 'Log food', ctaAction: "goLogFood()" };
   if (s.gymOn && !s.gymDone) return { title: "Haven't trained yet today", sub: 'Even 20 minutes counts — log it when you do.', ctaLabel: 'Log training', ctaAction: "goLogGym()" };
   if (s.nutOn && s.emptyMeal) return { title: 'Log your ' + s.emptyMeal.toLowerCase(), sub: 'Keep your meals on track for the day.', ctaLabel: 'Log food', ctaAction: "goLogFood()" };
@@ -4715,7 +4718,7 @@ function dailyQuests() {
     title: today ? 'Daily record secured' : 'Log the day',
     sub: today ? 'Your chain has a mark for today.' : 'Capture the day before it disappears.',
     done: !!today,
-    action: 'goLogFood()',
+    action: 'goCheckIn()',
     cta: today ? 'Review' : 'Log now'
   });
 
@@ -4725,7 +4728,7 @@ function dailyQuests() {
       title: done ? pillar('gym').label + ' done' : 'Move the body',
       sub: done ? 'Training is already feeding the rest of the system.' : 'One session, walk, or recovery block keeps momentum alive.',
       done,
-      action: 'goLogFood()',
+      action: 'goLogGym()',
       cta: done ? 'View' : 'Train'
     });
   }
@@ -4781,7 +4784,7 @@ function dailyQuests() {
       title: done ? 'Money circle stable' : 'Close the spending leak',
       sub: done ? 'Income and spending are inside the current circle.' : formatCurrency(mc.spent - mc.available) + ' over plan. Log the reason while it is fresh.',
       done,
-      action: 'goLogFood()',
+      action: 'goLogMoney()',
       cta: 'Money'
     });
   }
@@ -6379,7 +6382,7 @@ function renderLifeWeb() {
 function renderPillarNav() {
   const ids = PILLAR_IDS.filter(id => isPillarOn(id));
   if (!ids.length) return '';
-  const pills = ids.map(id => '<button type="button" class="pnav-pill" onclick="goLogFood()">' + escapeHtml(pillar(id).label) + '</button>').join('');
+  const pills = ids.map(id => '<button type="button" class="pnav-pill" onclick="' + GO_LOG[id] + '">' + escapeHtml(pillar(id).label) + '</button>').join('');
   return '<div class="pnav">' + pills + '<button type="button" class="pnav-pill pnav-more" onclick="openMoreSheet()">More</button></div>';
 }
 // ── Your Year as a Range — every week becomes a peak; your history as a
@@ -6542,7 +6545,7 @@ function renderMountainHero() {
   const loggedSet = new Set((state.data.days || []).map(d => d.date));
   const chip = loggedSet.has(today)
     ? '<span class="mtn-chip mtn-chip-ok"><span class="mtn-chip-dot"></span>On track today</span>'
-    : '<button type="button" class="mtn-chip mtn-chip-todo" onclick="goLogFood()"><span class="mtn-chip-dot"></span>Log today</button>';
+    : '<button type="button" class="mtn-chip mtn-chip-todo" onclick="goCheckIn()"><span class="mtn-chip-dot"></span>Log today</button>';
   const wkBase = new Date(getWeekStart(today) + 'T00:00:00');
   const wkLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   let wkDots = '', wkCount = 0;
@@ -6631,7 +6634,7 @@ function renderDashboard() {
         '<button class="btn-link-inline" onclick="navigate(\'settings\')" style="margin-top:4px">Set a savings goal</button></div>');
     } else {
       goalRows.push('<div class="sg-item"><span>' + pc.icon + ' ' + escapeHtml(pc.label) + '</span>' +
-        '<button class="btn-link-inline" onclick="goLogFood()">Log spending →</button></div>');
+        '<button class="btn-link-inline" onclick="goLogMoney()">Log spending →</button></div>');
     }
   }
   if (isPillarOn('gym')) {
@@ -6666,7 +6669,7 @@ function renderDashboard() {
     '<div class="score-right">' +
     '<div class="score-label">' + scoreLabel + '</div>' +
     '<div class="score-sub">of your weekly goals reached, across ' + onCount + ' active pillar' + (onCount === 1 ? '' : 's') + '</div>' +
-    '<button class="btn btn-outline" style="margin-top:12px;padding:7px 14px;font-size:13px" onclick="goLogFood()">Log today</button>' +
+    '<button class="btn btn-outline" style="margin-top:12px;padding:7px 14px;font-size:13px" onclick="goCheckIn()">Log today</button>' +
     '</div>' +
     '<div class="score-goals">' +
     goalRows.join('') +
@@ -6684,7 +6687,7 @@ function renderDashboard() {
     '<h3>Your mountain is waiting</h3>' +
     '<p>Log your first day to take the first step up — even 30 seconds counts. Every day you log moves your climber higher.</p>' +
     '<div class="empty-actions">' +
-    '<button class="btn btn-primary" onclick="goLogFood()">Log my first day</button>' +
+    '<button class="btn btn-primary" onclick="goCheckIn()">Log my first day</button>' +
     '</div></div>';
 
   const achievementsHtml = hasDays ? renderAchievementsSummary() : '';
@@ -6716,7 +6719,7 @@ function renderDashboard() {
     '</div></div>' +
     // Order follows what someone opening a "30 seconds a day" app actually asks:
     // 1. did I break something?  2. how am I doing?  3. what do I do now?
-    renderStreakRecoveryCard() +
+    (renderStreakRecoveryCard() || renderCheckInCard()) +   // the recovery card already asks for a check-in
     (hasDays ? renderStreakCard() : '') +
     gBanners +
     // One clear answer, then the hubs as a count. renderGamePlanCard() listed
@@ -6883,7 +6886,7 @@ function missedYesterday(days, today) {
 }
 function renderNeverMissTwice() {
   if (!missedYesterday(state.data.days)) return '';
-  return '<div class="card nmt-banner" onclick="goLogFood()">' +
+  return '<div class="card nmt-banner" onclick="goCheckIn()">' +
     '<span class="nmt-ic">⚡</span><div class="nmt-body"><b>You missed yesterday — don\'t miss twice.</b>' +
     '<div class="nmt-sub">Missing once is an accident. Log today and you\'re right back on.</div></div>' +
     '<span class="nmt-go">Log →</span></div>';
@@ -7229,7 +7232,7 @@ function writeStepToDay(day, key, d) {
     const rated = logged.filter(mm => mm.status);
     if (rated.length) { const sc = rated.reduce((s, mm) => s + (mm.status === 'ate' ? 5 : mm.status === 'light' ? 3 : 1), 0) / rated.length; day.food = day.food || {}; day.food.rating = Math.round(sc); }
   }
-  else if (key === 'food') { if (isPillarOn('food')) { day.food = { rating: d.food || 0, notes: (day.food && day.food.notes) || '' }; if (d.cals) day.calories = d.cals; } }
+  else if (key === 'food') { if (isPillarOn('food')) { day.food = { rating: d.food || 0, notes: (day.food && day.food.notes) || '' }; if (d.cals || d.cals === 0) day.calories = d.cals; } }
   else if (key === 'reading') { if (isPillarOn('reading')) { const ab = (state.data.books || []).find(b => b.status === 'reading'); const pr = day.reading || {}; day.reading = { pages: d.readPages || 0, bookId: (ab && ab.id) || pr.bookId || '', bookTitle: (ab && ab.title) || pr.bookTitle || '', summary: pr.summary || '', chapter: pr.chapter || '', page: pr.page || '', quote: pr.quote || '' }; } }
   else if (key === 'networking') { if (isPillarOn('networking')) day.networking = { count: d.net || 0, notes: (day.networking && day.networking.notes) || '' }; }
   else if (key === 'money') { if (isPillarOn('money')) { day.spent = d.spent || 0; day.money = { activities: d.moneyActs || '', income: (day.money && day.money.income) || 0 }; } }
@@ -7288,7 +7291,7 @@ function hubLogValue(key) {
   const d = (state.data.days || []).find(x => x.date === todayStr()) || {};
   switch (key) {
     case 'gym':        return d.gym && d.gym.done ? (d.gym.muscleGroup || 'Trained') : (d.gym && 'done' in d.gym ? 'Rest day' : null);
-    case 'food':       return d.calories ? d.calories.toLocaleString() + ' cal' : null;
+    case 'food':       return d.calories ? d.calories.toLocaleString() + ' cal' : (d.food && d.food.rating ? 'Rated ' + d.food.rating + '/5' : null);
     case 'reading':    return d.reading && d.reading.pages ? d.reading.pages + ' pages' : null;
     case 'networking': return d.networking && d.networking.count ? d.networking.count + ' people' : null;
     case 'money':      return (d.spent || (d.money && d.money.income)) ? formatCurrency(d.spent || 0) + ' spent' : null;
@@ -7373,7 +7376,7 @@ function hubLogGymGroup(g) {
 function saveHubLog(key) {
   const num = (sfx) => { const el = document.getElementById('hl-' + key + '-' + sfx); return el ? parseFloat(el.value) : NaN; };
   let draft = {}, msg = '';
-  if (key === 'food')            { const v = num('v'); if (!(v >= 0)) return hubLogNudge(key); draft = { cals: v, food: 0 }; msg = 'Food logged'; }
+  if (key === 'food')            { const v = num('v'); if (!(v >= 0)) return hubLogNudge(key); const td = (state.data.days || []).find(x => x.date === todayStr()); draft = { cals: v, food: (td && td.food && td.food.rating) || 0 }; msg = 'Food logged'; }
   else if (key === 'reading')    { const v = num('v'); if (!(v >= 0)) return hubLogNudge(key); draft = { readPages: v }; msg = v + ' pages logged 📚'; }
   else if (key === 'networking') { const v = num('v'); if (!(v >= 0)) return hubLogNudge(key); draft = { net: v }; msg = 'Networking logged 🤝'; }
   else if (key === 'water')      { const v = num('v'); if (!(v >= 0)) return hubLogNudge(key); draft = { water: v }; msg = 'Water logged 💧'; }
@@ -7417,7 +7420,7 @@ function hubLogReopen(key) {
   if (day && Array.isArray(day._logged)) day._logged = day._logged.filter(k => k !== key);
   if (day) {
     if (key === 'gym') delete day.gym;
-    else if (key === 'food') { day.calories = 0; day.mealLog = {}; }
+    else if (key === 'food') { day.calories = 0; day.mealLog = {}; if (day.food) day.food.rating = 0; }
     else if (key === 'reading' && day.reading) day.reading.pages = 0;
     else if (key === 'networking' && day.networking) day.networking.count = 0;
     else if (key === 'money') { day.spent = 0; }
@@ -10623,7 +10626,8 @@ function injectFAB() {
   const fab = document.createElement('button');
   fab.className = 'fab-btn';
   fab.innerHTML = '＋';
-  fab.title = 'Quick log today';
+  fab.title = 'Daily check-in';
+  fab.setAttribute('aria-label', 'Daily check-in');
   fab.onclick = showQuickLog;
   document.body.appendChild(fab);
 }
@@ -10639,169 +10643,258 @@ function recentDefaults() {
   return { food, water, hasAny: ratings.length > 0 || waters.length > 0 };
 }
 
+// ─────────────────────────────────────────────────────────────
+// DAILY CHECK-IN — the whole day on one sheet
+// ─────────────────────────────────────────────────────────────
+// Logging lives in each hub, which is right for detail but made a full day three
+// or four visits. This sheet is the sweep-through: every pillar you track at once.
+//
+// It saves ONLY what you changed, through persistStep() — the same writer the hub
+// cards use. The popup it replaces rebuilt the whole day record on save, which
+// silently threw away workout sets, meal logs, book quotes and the _logged marks,
+// and turned "trained" into "didn't" unless you answered that question again.
+const CHECKIN_PILLARS = ['gym', 'food', 'reading', 'networking', 'money'];
+
+function checkInStatus() {
+  const day = (state.data.days || []).find(d => d.date === todayStr());
+  const logged = (day && Array.isArray(day._logged)) ? day._logged : [];
+  const on = CHECKIN_PILLARS.filter(isPillarOn);
+  const left = on.filter(k => !logged.includes(k) && hubLogValue(k) === null);
+  return { total: on.length, done: on.length - left.length, left };
+}
+
+// Today as the sheet's starting values. A logged zero shows as "0", so "I read
+// nothing" doesn't come back looking like a question you never answered.
+function checkInStart() {
+  const day = (state.data.days || []).find(d => d.date === todayStr()) || {};
+  const logged = Array.isArray(day._logged) ? day._logged : [];
+  const num = (v, key) => v ? String(v) : (logged.includes(key) ? '0' : '');
+  const w = (state.data.weights || []).find(x => x.date === todayStr());
+  return {
+    gym: day.gym && (day.gym.done || logged.includes('gym')) ? !!day.gym.done : null,
+    gymGroup: (day.gym && day.gym.muscleGroup) || '',
+    food: (day.food && day.food.rating) || 0,
+    cals: day.calories ? String(day.calories) : '',
+    readPages: num(day.reading && day.reading.pages, 'reading'),
+    net: num(day.networking && day.networking.count, 'networking'),
+    spent: num(day.spent, 'money'),
+    water: num(day.water, 'water'),
+    weight: w ? String(Math.round(kgToDisplay(w.kg) * 10) / 10) : '',
+    notes: day.notes || ''
+  };
+}
+
+// Pure: what changed between opening the sheet and saving it, as persistStep()
+// calls. Anything untouched is absent, so it can't be overwritten.
+function checkInPlan(start, form) {
+  const changed = k => String(form[k] ?? '') !== String(start[k] ?? '');
+  const num = v => Number(v) || 0;
+  const steps = [];
+  if (form.gym !== null && (changed('gym') || changed('gymGroup'))) {
+    steps.push({ key: 'gym', draft: { gymDone: form.gym, gymGroup: form.gym ? form.gymGroup : '' } });
+  }
+  if (changed('food') || changed('cals')) {
+    const draft = { food: num(form.food) };
+    if (changed('cals')) draft.cals = num(form.cals);
+    steps.push({ key: 'food', draft });
+  }
+  if (changed('readPages')) steps.push({ key: 'reading', draft: { readPages: Math.round(num(form.readPages)) } });
+  if (changed('net'))       steps.push({ key: 'networking', draft: { net: Math.round(num(form.net)) } });
+  if (changed('spent'))     steps.push({ key: 'money', draft: { spent: num(form.spent) } });
+  if (changed('water'))     steps.push({ key: 'water', draft: { water: num(form.water) } });
+  if (changed('weight') && num(form.weight)) steps.push({ key: 'weight', draft: { weight: num(form.weight) } });
+  if (changed('notes'))     steps.push({ key: 'notes', draft: { notes: String(form.notes).trim() } });
+  return steps;
+}
+
+// Pure: the first thing wrong with the sheet, or null. Checked before anything is
+// written, so a typo in one box never leaves half a day saved.
+function checkInError(start, form) {
+  const bad = ['cals', 'readPages', 'net', 'spent', 'water'].find(k => form[k] !== '' && !(Number(form[k]) >= 0));
+  if (bad) return { field: bad, msg: 'Numbers can’t be below zero.' };
+  if (form.weight !== '' && form.weight !== start.weight &&
+      !isPlausibleWeightKg(Math.round(displayToKg(Number(form.weight)) * 10) / 10)) {
+    return { field: 'weight', msg: 'That weight looks off — enter between ' +
+      Math.ceil(kgToDisplay(PLAUSIBLE.weightKg.min)) + ' and ' + Math.floor(kgToDisplay(PLAUSIBLE.weightKg.max)) +
+      ' ' + weightUnitPref() + '.' };
+  }
+  return null;
+}
+
+// Money activities belong to the Finances page, not this sheet: carry them over,
+// because the shared writer sets them from the draft.
+function applyCheckIn(steps) {
+  const day = (state.data.days || []).find(d => d.date === todayStr());
+  steps.forEach(s => {
+    if (s.key === 'money') s.draft.moneyActs = (day && day.money && day.money.activities) || '';
+    persistStep(s.key, s.draft);
+  });
+}
+
+function renderCheckInCard() {
+  const s = checkInStatus();
+  if (!s.total) return '';
+  const all = s.left.length === 0;
+  const names = s.left.map(k => pillar(k).label);
+  const sub = all ? 'Everything you track is in for today.'
+    : s.done === 0 ? 'Your whole day on one screen, in about 30 seconds.'
+    : 'Still open: ' + names.join(', ');
+  return '<div class="card checkin-card' + (all ? ' checkin-done' : '') + '">' +
+    '<div class="checkin-text"><h3 class="checkin-title">' + (all ? '✓ Checked in today' : 'Daily check-in') +
+      (all || !s.done ? '' : ' <span class="checkin-count">' + s.done + ' of ' + s.total + '</span>') + '</h3>' +
+    '<p class="checkin-sub">' + escapeHtml(sub) + '</p></div>' +
+    '<button type="button" class="btn ' + (all ? 'btn-outline' : 'btn-primary') + '" onclick="showQuickLog()">' +
+      (all ? 'Edit today' : s.done ? 'Finish check-in' : 'Check in') + '</button>' +
+    '</div>';
+}
+
 function showQuickLog() {
-  document.getElementById('quick-log-overlay')?.remove();
-  const today = todayStr();
-  const existing = state.data.days.find(d => d.date === today);
-  const streak = getGymStreak();
+  closeCheckIn();
+  const start = checkInStart();
+  state._checkIn = { date: todayStr(), start, form: Object.assign({}, start), opener: document.activeElement };
+  const day = (state.data.days || []).find(d => d.date === todayStr()) || {};
+  const gymP = pillar('gym'), foodP = pillar('food'), netP = pillar('networking'), readP = pillar('reading');
+  const isTraining = gymP.label === 'Training';
+  const unit = weightUnitPref();
+  const usual = recentDefaults();
+  // Calories built up in Nutrition are a sum of meals; a typed total here would
+  // disagree with the list it came from, so show it and leave the editing there.
+  const itemised = (day.foodLog || []).length > 0 || Object.keys(day.mealLog || {}).length > 0;
 
-  const gymP = pillar('gym'), foodP = pillar('food'), netP = pillar('networking'), moneyP = pillar('money'), readP = pillar('reading');
-  const gymIsDefault = gymP.label === 'Training';
-
-  // Pre-fill from recent history ONLY for a fresh day (so editing keeps real values)
-  const dflt = existing ? null : recentDefaults();
-  const foodSel = (existing && existing.food && existing.food.rating) || (dflt && dflt.food) || 0;
-  const waterVal = (existing && existing.water) || (dflt && dflt.water) || '';
-  const existingWeight = (state.data.weights || []).find(w => w.date === today);
-  const weighVal = existingWeight ? Math.round(kgToDisplay(existingWeight.kg) * 10) / 10 : '';
-  const smartFilled = dflt && dflt.hasAny;
-  window._qlFood = foodSel || undefined;
+  const field = (key, label, attrs, ph) =>
+    '<div class="ci-field"><label class="ql-label" for="ci-' + key + '">' + label + '</label>' +
+    '<input type="number" id="ci-' + key + '" class="ql-input" min="0" ' + attrs + ' placeholder="' + escapeAttr(ph) +
+    '" value="' + escapeAttr(start[key]) + '"></div>';
+  const groups = ['Push', 'Pull', 'Legs', 'Chest', 'Back', 'Shoulders', 'Arms', 'Core', 'Full Body', 'Cardio'];
+  const faces = ['Poor', 'Meh', 'OK', 'Good', 'Great'];
 
   const overlay = document.createElement('div');
   overlay.id = 'quick-log-overlay';
   overlay.className = 'modal-overlay';
   overlay.innerHTML =
-    '<div class="modal-box quick-log-box">' +
-    '<div class="modal-badge">Quick Log — Today, ' + new Date().toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'}) + '</div>' +
-    (streak > 1 ? '<div class="ql-streak">' + streak + '-day streak — keep it going!</div>' : '') +
-    renderPrevNoteBanner() +
-    (smartFilled ? '<div class="ql-smart">Smart-filled from your recent days — tweak anything, then Save.</div>' : '') +
+    '<div class="modal-box quick-log-box" role="dialog" aria-modal="true" aria-labelledby="ci-title" tabindex="-1">' +
+    '<h3 class="ci-title" id="ci-title">Daily check-in</h3>' +
+    '<p class="ci-sub">' + new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) +
+      ' · Fill in what applies, skip the rest.</p>' +
 
     (isPillarOn('gym') ?
-    '<div class="ql-section">' +
-    '<div class="ql-label">' + gymP.icon + ' ' + escapeHtml(gymP.label) + ' today?</div>' +
+    '<div class="ql-section" role="group" aria-labelledby="ci-gym-l">' +
+    '<div class="ql-label" id="ci-gym-l">' + gymP.icon + ' ' + escapeHtml(isTraining ? 'Did you train?' : gymP.label + ' today?') + '</div>' +
     '<div class="ql-gym-row">' +
-    '<button type="button" class="ql-gym-btn' + (existing?.gym?.done===true?' ql-active-yes':'') + '" id="ql-gym-yes" onclick="qlSetGym(true)">' + (gymIsDefault ? 'Yes, I worked out' : 'Yes, did it') + '</button>' +
-    '<button type="button" class="ql-gym-btn' + (existing?.gym?.done===false?' ql-active-no':'') + '" id="ql-gym-no"  onclick="qlSetGym(false)">' + (gymIsDefault ? 'Rest day' : 'Not today') + '</button>' +
-    '</div></div>' : '') +
+    '<button type="button" class="ql-gym-btn" id="ci-gym-yes" onclick="ciSetGym(true)">' + (isTraining ? 'Yes, I trained' : 'Yes, did it') + '</button>' +
+    '<button type="button" class="ql-gym-btn" id="ci-gym-no" onclick="ciSetGym(false)">' + (isTraining ? 'Rest day' : 'Not today') + '</button>' +
+    '</div>' +
+    (isTraining ? '<div class="hublog-chips" id="ci-groups" role="group" aria-label="What you trained">' +
+      groups.map(g => '<button type="button" class="hublog-chip" data-g="' + g + '" onclick="ciSetGroup(\'' + g + '\')">' + g + '</button>').join('') +
+      '</div>' : '') +
+    '</div>' : '') +
 
     (isPillarOn('food') ?
-    '<div class="ql-section">' +
-    '<div class="ql-label">' + foodP.icon + ' ' + escapeHtml(foodP.label) + ' — rate today (1–5)</div>' +
+    '<div class="ql-section" role="group" aria-labelledby="ci-food-l">' +
+    '<div class="ql-label" id="ci-food-l">' + foodP.icon + ' ' + escapeHtml(foodP.label === 'Food' || foodP.label === 'Nutrition' ? 'How did you eat?' : foodP.label + ' — how did it go?') + '</div>' +
     '<div class="ql-rating-row">' +
-    [1,2,3,4,5].map(n => '<button type="button" class="ql-r-btn' + (foodSel===n?' ql-r-sel':'') + '" data-r="' + n + '" onclick="qlSetFood(' + n + ')">' + n + '</button>').join('') +
-    '</div></div>' : '') +
-
-    (isPillarOn('networking') ?
-    '<div class="ql-section">' +
-    '<div class="ql-label">' + netP.icon + ' ' + escapeHtml(netP.label) + ' — how many today</div>' +
-    '<input type="number" id="ql-net" class="ql-input" min="0" placeholder="0" value="' + (existing?.networking?.count||'') + '">' +
+    faces.map((f, i) => '<button type="button" class="ql-r-btn ci-rate" data-r="' + (i + 1) + '" onclick="ciSetFood(' + (i + 1) + ')">' + f + '</button>').join('') +
+    '</div>' +
+    (itemised && day.calories ? '<p class="ci-note">' + Math.round(day.calories).toLocaleString() + ' cal from your food log</p>' : '') +
     '</div>' : '') +
 
-    (isPillarOn('reading') ?
-    '<div class="ql-section">' +
-    '<div class="ql-label">' + readP.icon + ' ' + escapeHtml(readP.label) + ' — pages today</div>' +
-    '<input type="number" id="ql-read" class="ql-input" min="0" placeholder="0" value="' + (existing?.reading?.pages||'') + '">' +
-    '</div>' : '') +
-
-    (isPillarOn('money') ?
-    '<div class="ql-section">' +
-    '<div class="ql-label">Spent today — $</div>' +
-    '<input type="number" id="ql-spent" class="ql-input" min="0" step="0.01" placeholder="0" value="' + ((existing && existing.spent) || '') + '">' +
-    '</div>' : '') +
-
-    '<div class="ql-section">' +
-    '<div class="ql-label">Water — gallons today</div>' +
-    '<input type="number" id="ql-water" class="ql-input" min="0" step="0.25" placeholder="e.g. 0.5" value="' + waterVal + '">' +
+    '<div class="ci-grid">' +
+    (isPillarOn('reading') ? field('readPages', readP.icon + ' ' + escapeHtml(readP.label) + ' (pages)', 'step="1" inputmode="numeric"', '0') : '') +
+    (isPillarOn('networking') ? field('net', netP.icon + ' ' + escapeHtml(netP.label) + ' (people)', 'step="1" inputmode="numeric"', '0') : '') +
+    (isPillarOn('money') ? field('spent', 'Spent ($)', 'step="0.01" inputmode="decimal"', '0') : '') +
+    (isPillarOn('food') && getNutrition() && !itemised ? field('cals', 'Calories', 'step="10" inputmode="numeric"', 'of ' + getNutrition().calories.toLocaleString()) : '') +
+    field('water', 'Water (gal)', 'step="0.05" inputmode="decimal"', usual.water ? 'usually ' + usual.water : '0.5') +
+    field('weight', 'Weight (' + unit + ')', 'step="0.1" inputmode="decimal"', 'optional') +
     '</div>' +
 
-    (getNutrition() ?
-    '<div class="ql-section">' +
-    mealNowHint() +
-    '<div class="ql-label">Calories eaten today <span style="font-weight:400;color:var(--text-muted)">(target ' + getNutrition().calories.toLocaleString() + ')</span></div>' +
-    '<input type="number" id="ql-calories" class="ql-input" min="0" step="10" placeholder="e.g. 2200" value="' + (existing?.calories || '') + '">' +
-    '</div>' : '') +
+    '<div class="ql-section"><label class="ql-label" for="ci-notes">One line about today</label>' +
+    '<textarea id="ci-notes" class="ql-input ci-notes" rows="2" placeholder="Optional">' + escapeHtml(start.notes) + '</textarea></div>' +
 
-    '<div class="ql-section">' +
-    '<div class="ql-label">Weigh-in <span style="font-weight:400;color:var(--text-muted)">(' + weightUnitPref() + ', optional)</span></div>' +
-    '<input type="number" id="ql-weigh" class="ql-input" min="0" step="0.1" placeholder="' + (weightUnitPref()==='lbs'?'170':'77') + '" value="' + weighVal + '">' +
-    '</div>' +
-
-    '<div class="ql-actions">' +
-    '<button class="btn btn-outline" onclick="document.getElementById(\'quick-log-overlay\').remove()">Cancel</button>' +
-    '<button class="btn btn-primary" onclick="submitQuickLog()">Save Log</button>' +
+    '<div class="ql-actions ci-actions">' +
+    '<p class="ci-error" id="ci-error" role="alert"></p>' +
+    '<button type="button" class="btn btn-outline" onclick="closeCheckIn()">Cancel</button>' +
+    '<button type="button" class="btn btn-primary" onclick="submitQuickLog()">Save check-in</button>' +
     '</div></div>';
 
   document.body.appendChild(overlay);
-  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+  // A stray tap outside must not throw away what you've typed.
+  overlay.addEventListener('click', e => {
+    if (e.target === overlay && !checkInPlan(state._checkIn.start, readCheckIn()).length) closeCheckIn();
+  });
+  document.addEventListener('keydown', checkInKeys);
+  paintCheckIn();
+  const box = overlay.querySelector('.modal-box');
+  if (box) box.focus();
 }
-
-function qlSetGym(val) {
-  document.getElementById('ql-gym-yes')?.classList.toggle('ql-active-yes', val === true);
-  document.getElementById('ql-gym-no')?.classList.toggle('ql-active-no', val === false);
-  document.getElementById('ql-gym-yes').dataset.val = val ? '1' : '';
-  document.getElementById('ql-gym-no').dataset.val = val ? '' : '1';
-  window._qlGym = val;
-}
-
-function qlSetFood(n) {
-  document.querySelectorAll('.ql-r-btn').forEach(b => b.classList.toggle('ql-r-sel', parseInt(b.dataset.r) === n));
-  window._qlFood = n;
-}
-
-async function submitQuickLog() {
-  const today = todayStr();
-  const gymDone = window._qlGym;
-  const foodRating = window._qlFood || parseInt(document.querySelector('.ql-r-btn.ql-r-sel')?.dataset.r) || 0;
-  const netCount = parseInt(document.getElementById('ql-net')?.value) || 0;
-  const spentEl = document.getElementById('ql-spent');
-  const waterEl = document.getElementById('ql-water');
-
-  const existing = state.data.days.find(d => d.date === today);
-  const entry = {
-    id: existing?.id || uid(), date: today,
-    gym: { done: gymDone === true, muscleGroup: existing?.gym?.muscleGroup || '', duration: existing?.gym?.duration || 0, notes: existing?.gym?.notes || '' },
-    food: { rating: foodRating, notes: existing?.food?.notes || '' },
-    networking: { count: netCount, notes: existing?.networking?.notes || '' },
-    money: { activities: existing?.money?.activities || '', income: existing?.money?.income || 0 },
-    spent: spentEl ? (parseFloat(spentEl.value) || 0) : (existing?.spent || 0),
-    reading: (() => {
-      const base = existing?.reading || { pages: 0, bookId: '', bookTitle: '', summary: '' };
-      const readEl = document.getElementById('ql-read');
-      if (!readEl) return base;
-      const ab = (state.data.books || []).find(b => b.status === 'reading');
-      return { pages: parseInt(readEl.value) || 0, bookId: base.bookId || ab?.id || '', bookTitle: base.bookTitle || ab?.title || '', summary: base.summary || '' };
-    })(),
-    water: waterEl ? (parseFloat(waterEl.value) || 0) : (existing?.water || 0),
-    calories: document.getElementById('ql-calories') ? (parseFloat(document.getElementById('ql-calories').value) || 0) : (existing?.calories || 0),
-    foodLog: existing?.foodLog || [],
-    eaten: existing?.eaten || null,
-    notes: existing?.notes || ''
-  };
-
-  if (existing) {
-    const idx = state.data.days.indexOf(existing);
-    state.data.days[idx] = entry;
-  } else {
-    state.data.days.push(entry);
-  }
-
-  // Weigh-in from the quick log
-  const weighEl = document.getElementById('ql-weigh');
-  if (weighEl) {
-    const wv = parseFloat(weighEl.value) || 0;
-    if (wv > 0) {
-      const kg = Math.round(displayToKg(wv) * 10) / 10;
-      if (upsertWeight(today, kg)) {
-        if (state.data.profile.nutrition && state.data.profile.nutrition.heightCm) state.data.profile.nutrition.weightKg = kg;
-      } else {
-        showToast('That weight looks off — enter between ' + PLAUSIBLE.weightKg.min + ' and ' + PLAUSIBLE.weightKg.max + ' kg.', 'error');
-      }
-    }
-  }
-
-  await saveData();
+function closeCheckIn() {
+  document.removeEventListener('keydown', checkInKeys);
   document.getElementById('quick-log-overlay')?.remove();
-  window._qlGym = undefined; window._qlFood = undefined;
+  const ci = state._checkIn;
+  state._checkIn = null;
+  if (ci && ci.opener && ci.opener.isConnected && ci.opener.focus) ci.opener.focus();
+}
+// Escape closes; Tab stays inside the sheet.
+function checkInKeys(e) {
+  const box = document.querySelector('#quick-log-overlay .modal-box');
+  if (!box) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeCheckIn(); return; }
+  if (e.key !== 'Tab') return;
+  const f = [...box.querySelectorAll('button, input, textarea')].filter(x => x.offsetParent !== null);
+  const at = document.activeElement;
+  if (e.shiftKey && (at === f[0] || at === box)) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && at === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+}
+function readCheckIn() {
+  const form = state._checkIn.form;
+  ['readPages', 'net', 'spent', 'cals', 'water', 'weight', 'notes'].forEach(k => {
+    const el = document.getElementById('ci-' + k);
+    if (el) form[k] = el.value;
+  });
+  return form;
+}
+function paintCheckIn() {
+  const f = state._checkIn.form;
+  const press = (el, on, cls) => { if (!el) return; el.classList.toggle(cls, on); el.setAttribute('aria-pressed', String(on)); };
+  press(document.getElementById('ci-gym-yes'), f.gym === true, 'ql-active-yes');
+  press(document.getElementById('ci-gym-no'), f.gym === false, 'ql-active-no');
+  const groups = document.getElementById('ci-groups');
+  if (groups) groups.style.display = f.gym === true ? 'flex' : 'none';
+  document.querySelectorAll('#ci-groups .hublog-chip').forEach(b => press(b, b.dataset.g === f.gymGroup, 'ci-chip-on'));
+  document.querySelectorAll('.ci-rate').forEach(b => press(b, Number(b.dataset.r) === f.food, 'ql-r-sel'));
+}
+// Tapping your answer again takes it back to how the day was when you opened this.
+function ciSetGym(v)   { const c = state._checkIn; c.form.gym = c.form.gym === v ? c.start.gym : v; paintCheckIn(); }
+function ciSetGroup(g) { const f = state._checkIn.form; f.gymGroup = f.gymGroup === g ? '' : g; paintCheckIn(); }
+function ciSetFood(n)  { const c = state._checkIn; c.form.food = c.form.food === n ? c.start.food : n; paintCheckIn(); }
 
-  // Check streak milestone
-  if (entry.gym.done) {
-    const newStreak = getGymStreak();
-    if ([3,7,14,21,30].includes(newStreak)) setTimeout(() => showStreakCelebration(newStreak), 400);
-  }
+function submitQuickLog() {
+  const ci = state._checkIn;
+  if (!ci) return;
+  // Left open past midnight: these answers were about a day that has now ended.
+  if (ci.date !== todayStr()) { showToast('It’s a new day — here’s a fresh check-in.', 'error'); showQuickLog(); return; }
+  const form = readCheckIn();
+  const fail = (msg, field) => {
+    const err = document.getElementById('ci-error');
+    if (err) err.textContent = msg;
+    const el = field && document.getElementById('ci-' + field);
+    if (el) el.focus();
+  };
+  const bad = checkInError(ci.start, form);
+  if (bad) return fail(bad.msg, bad.field);
+  const steps = checkInPlan(ci.start, form);
+  if (!steps.length) return fail('Nothing new to save yet — answer at least one.');
 
-  showToast('Logged! ', 'success');
-  if (state.page === 'dashboard') renderDashboard();
+  const before = (state.data.days || []).find(d => d.date === todayStr());
+  const firstToday = !(before && Array.isArray(before._logged) && before._logged.length);
+  applyCheckIn(steps);
+  awardStreakFreeze();
+  closeCheckIn();
+  // Only refresh pages that show today's numbers — re-rendering the others could
+  // wipe something half-typed behind the sheet.
+  if (['dashboard', 'health', 'business', 'knowledge', 'reading', 'finances', 'contacts', 'history'].includes(state.page)) renderCurrentPage();
+  showToast('Checked in ✓', 'success');
+  const day = (state.data.days || []).find(d => d.date === todayStr());
+  if (firstToday && day) setTimeout(() => showDayComplete(day), 350);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -11261,7 +11354,7 @@ function renderReadingPlanCard() {
     '<div class="rp-bar"><div class="rp-bar-fill" style="width:' + pct + '%"></div></div>' +
     (hit
       ? '<div class="rp-done">Today’s pages done — streak protected. 🔥</div>'
-      : '<button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="goLogFood()">Log today’s reading →</button>') +
+      : '<button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="goCheckIn()">Log today’s reading →</button>') +
     '</div></div>';
 }
 // Per-book chapter list — define a book's chapters once, then pick them when logging.
@@ -13159,7 +13252,7 @@ function showClimbStart(name) {
     '</div>';
   document.body.appendChild(modal);
 }
-function startClimbLog() { document.getElementById('climb-start-modal')?.remove(); goLogFood(); }
+function startClimbLog() { document.getElementById('climb-start-modal')?.remove(); goCheckIn(); }
 function startClimbExplore() { document.getElementById('climb-start-modal')?.remove(); navigate('dashboard'); }
 
 async function skipOnboarding() {

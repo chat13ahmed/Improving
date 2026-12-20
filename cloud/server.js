@@ -197,12 +197,14 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(), interest-cohort=()');
+  // microphone=(self): Library voice notes record in the page; the browser still asks first.
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(self), camera=(), interest-cohort=()');
   res.setHeader('Content-Security-Policy',
     "default-src 'self'; " +
     "script-src 'self' 'unsafe-inline'; " +            // inline theme script + onclick handlers
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
     "font-src 'self' https://fonts.gstatic.com; " +
+    "media-src 'self' data: blob:; " +                // voice notes are stored as data URLs
     "img-src 'self' data: https:; " +                  // book covers (OpenLibrary), icons
     "connect-src 'self' https://openlibrary.org https://covers.openlibrary.org; " +
     "object-src 'none'; base-uri 'self'; frame-ancestors 'self'");

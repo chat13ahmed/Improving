@@ -55,7 +55,7 @@ function loadApp(fieldValues) {
   const ChartStub = function () {}; ChartStub.prototype.destroy = function () {}; ChartStub.defaults = { color: '', borderColor: '', plugins: { tooltip: {} } };
   const sandbox = {
     console, setTimeout: (fn) => { try { fn(); } catch (e) {} return 0; }, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
-    document: { getElementById: (id) => makeEl(presets, id), querySelector: () => makeEl(presets), querySelectorAll: () => [], createElement: () => makeEl(presets), body: makeEl(presets), addEventListener: () => {} },
+    document: { getElementById: (id) => makeEl(presets, id), querySelector: () => makeEl(presets), querySelectorAll: () => [], createElement: () => makeEl(presets), body: makeEl(presets), addEventListener: () => {}, removeEventListener: () => {} },
     Chart: ChartStub, marked: { parse: (s) => s },
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     fetch: async () => ({ ok: true, json: async () => ({}) }),
@@ -82,7 +82,7 @@ function loadApp(fieldValues) {
     ' RESET_AREAS, clearPillarData, isDayEmpty,' +
     ' ADAPT, targetWeeklyRate, weightTrend, avgIntake, estimateTDEE, adaptiveTarget, nutritionPlan,' +
     ' SAFETY, SAFETY_FLAGS, bmiOf, calorieFloor, nutritionSafety, renderAdaptCard, ymd, _isoShift, PLAUSIBLE, validateNutritionProfile, isPlausibleWeightKg, upsertWeight, persistStep, hubLogValue, HUB_LOG, dayIntensity, consistencyGrid, pillarTrend, progressStats, snapCounters, STAT_AREAS, pillarLogged, areaTiles,' +
-    ' savedQuotes, nextQuoteIndex, quoteCardHtml, renderQuoteCard, QUOTE_FROM });';
+    ' checkInStatus, checkInStart, checkInPlan, checkInError, applyCheckIn, renderCheckInCard, showQuickLog, closeCheckIn, savedQuotes, nextQuoteIndex, quoteCardHtml, renderQuoteCard, QUOTE_FROM });';
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: 'app.js' });
   return sandbox.__exports__;
@@ -1630,6 +1630,64 @@ A.persistStep('reading', { readPages: 12 });
 eq('hub value: reads back what was logged', A.hubLogValue('reading'), '12 pages');
 A.persistStep('gym', { gymDone: false, gymGroup: '' });
 eq('hub value: a rest day is still an answer, not a blank', A.hubLogValue('gym'), 'Rest day');
+
+// ── Daily check-in — saves what you changed and nothing else ──
+// The popup this replaced rebuilt the whole day on save: adding water to a logged
+// day deleted the workout sets, the meal log, the book quote and the streak marks,
+// and flipped "trained" to false. These pin that shut.
+const _ciFull = () => { _hlReset(); A.state.data.days.push({ id: 'd1', date: _hlToday, _logged: ['gym', 'reading', 'meal:0'],
+  gym: { done: true, muscleGroup: 'Push', duration: 40, notes: 'n', exercises: [{ name: 'Bench press', sets: [{ reps: 8, weight: 60 }] }] },
+  food: { rating: 4, notes: 'f' }, mealLog: { 0: { label: 'Breakfast', cals: 500 } }, calories: 500, eaten: { protein: 30 },
+  reading: { pages: 12, quote: 'keep this', chapter: '3', page: '40', summary: 's', bookId: '', bookTitle: '' },
+  money: { activities: 'sold a bike', income: 50 }, spent: 10, networking: { count: 2, notes: 'met Sam' }, notes: 'old' }); };
+const _ciSave = (chg) => { const s = A.checkInStart(); const p = A.checkInPlan(s, Object.assign({}, s, chg)); A.applyCheckIn(p); return p; };
+
+_ciFull();
+const _ciBefore = JSON.stringify(_hlDay());
+eq('check-in: opening and saving untouched plans nothing', _ciSave({}).length, 0);
+eq('check-in: …and leaves the day byte-identical', JSON.stringify(_hlDay()), _ciBefore);
+eq('check-in: adding water writes only water', _ciSave({ water: '0.5' }).map(s => s.key), ['water']);
+eq('check-in: water saved', _hlDay().water, 0.5);
+ok('check-in: workout sets survive', _hlDay().gym.done === true && _hlDay().gym.exercises.length === 1);
+eq('check-in: the book quote survives', _hlDay().reading.quote, 'keep this');
+eq('check-in: the meal log survives', _hlDay().mealLog[0].cals, 500);
+ok('check-in: earlier _logged marks survive', ['gym', 'reading', 'meal:0', 'water'].every(k => _hlDay()._logged.includes(k)));
+_ciSave({ gymGroup: 'Legs', readPages: '20', spent: '25.5', net: '3', food: 5 });
+ok('check-in: editing a pillar keeps its details', _hlDay().gym.muscleGroup === 'Legs' && _hlDay().gym.exercises.length === 1 && _hlDay().gym.duration === 40);
+ok('check-in: changing pages keeps quote and chapter', _hlDay().reading.pages === 20 && _hlDay().reading.quote === 'keep this' && _hlDay().reading.chapter === '3');
+ok('check-in: changing spend keeps activities and income', _hlDay().spent === 25.5 && _hlDay().money.activities === 'sold a bike' && _hlDay().money.income === 50);
+ok('check-in: re-rating food keeps the calorie total', _hlDay().food.rating === 5 && _hlDay().calories === 500);
+eq('check-in: still one record for the day', A.state.data.days.length, 1);
+
+_hlReset();
+eq('check-in: a fresh day starts with training unanswered', A.checkInStart().gym, null);
+eq('check-in status: nothing in yet', A.checkInStatus().done, 0);
+_ciSave({ gym: false, readPages: '0' });
+ok('check-in: a rest day and zero pages count as answers', _hlDay().gym.done === false && _hlDay()._logged.includes('reading'));
+eq('check-in: a logged zero comes back as 0, not blank', A.checkInStart().readPages, '0');
+eq('check-in: a rest day comes back as answered', A.checkInStart().gym, false);
+eq('check-in status: counts both', A.checkInStatus().done, 2);
+_ciSave({ food: 4, net: '1', spent: '5' });
+eq('check-in status: nothing left once every pillar is answered', A.checkInStatus().left, []);
+eq('hub value: a rating without calories still reads as logged', A.hubLogValue('food'), 'Rated 4/5');
+_ciSave({ spent: '' });
+eq('check-in: clearing a number takes it back to zero', _hlDay().spent, 0);
+
+_hlReset();
+A.state.data.profile.pillars.reading.enabled = false;
+eq('check-in status: only the pillars you track', A.checkInStatus().total, A.enabledPillars().length);
+const _ciErr = (chg) => { const s = A.checkInStart(); return A.checkInError(s, Object.assign({}, s, chg)); };
+eq('check-in: a blank sheet has no errors', _ciErr({}), null);
+eq('check-in: a negative number is refused', _ciErr({ spent: '-5' }).field, 'spent');
+eq('check-in: an impossible weight is refused before saving', _ciErr({ weight: '9000' }).field, 'weight');
+eq('check-in: a real weight passes', _ciErr({ weight: '180' }), null);
+ok('check-in card: offers the check-in', A.renderCheckInCard().includes('Daily check-in'));
+noThrow('check-in: the sheet opens and closes', () => { A.showQuickLog(); A.closeCheckIn(); });
+
+// Voice notes need the mic allowed AND data: audio allowed; both were blocked.
+const _srvSrc = fs.readFileSync(path.join(__dirname, '..', 'cloud', 'server.js'), 'utf8');
+ok('voice notes: the page may ask for the microphone', /Permissions-Policy'[^\n]*microphone=\(self\)/.test(_srvSrc));
+ok('voice notes: saved recordings may play', /media-src 'self' data: blob:/.test(_srvSrc));
 
 // ── Dates are LOCAL calendar days, never UTC ──
 // A day here means "did I train today", which is a local calendar day. Building a
